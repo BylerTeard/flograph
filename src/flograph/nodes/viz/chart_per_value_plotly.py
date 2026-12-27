@@ -120,7 +120,7 @@ from typing import Any, Iterable, Optional
 NODE = {
     "label": "Chart per Value (Plotly)",
     "category": "Viz",
-    "version": "2.3",
+    "version": "2.4",
     "card": "webview",
     "inputs": [("table", "dataframe"),
                ("compare", "dataframe", {"optional": True}),
@@ -2001,10 +2001,34 @@ def _settings_alone(params, layers, rules: str):
     _style_scale(params, fig)
     _apply_styling(fig, params)
     chart_rules = _chart_rules()
+    if chart_rules is None:     # an older flograph
+        return fig
     found, _ = chart_rules.parse(f"{rules}\n{params.get('chart_rules') or ''}")
     chart_rules.apply_rules(fig, [rule for rule in found if rule.kind in (
         "axis", "refline", "layout")])
     return fig
+
+
+def _resolve_log(values, layers, rules: str) -> None:
+    """Let Plotly Express see the final scale before it sets the bounds.
+
+    A log range is stored in powers of ten, a linear one in amounts.
+    Where no scale is set later, the chart's own log tick stands.
+    """
+    if not (rules or values.get("chart_rules") or values.get("layout_json")
+            or any("log_x" in layer or "log_y" in layer
+                   or "layout_json" in layer for layer in layers)):
+        return
+    if not (values.get("shared_scale") or any(
+            _as_bound(values.get(name)) is not None for name in _RANGES)):
+        return
+    layout = _settings_alone(values, layers, rules).layout
+    accepted = _KIND_ARGS.get(values.get("kind", "line"), ())
+    for axis in "xy":
+        name = f"log_{axis}"
+        scale = layout[f"{axis}axis"].type
+        if name in accepted and scale is not None:
+            values[name] = scale == "log"
 
 
 def _keep_names(fig, table, kwargs: dict, known: dict) -> None:
@@ -2250,6 +2274,7 @@ def run(ctx, table, compare=None, style=None):
     # panel would take that away.
     style_layers, style_rules = _incoming_style(ctx.params, style,
                                                 skip=("title",))
+    _resolve_log(values, style_layers, style_rules)
     # The two range boxes are this node's own shared-scale controls, so
     # they are kept away from the figure's plain axis range below.
     values.update(min_y="", max_y="")

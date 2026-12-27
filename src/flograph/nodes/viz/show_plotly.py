@@ -160,7 +160,7 @@ from typing import Any, Iterable, Optional
 NODE = {
     "label": "Show Plotly",
     "category": "Viz",
-    "version": "2.6",
+    "version": "2.7",
     "card": "webview",
     # Lets the chart's own page write this node's "selected" param when a
     # point is clicked — see "On click" below and flograph.core.bridge.
@@ -2428,10 +2428,34 @@ def _settings_alone(params, layers, rules: str):
     _style_scale(params, fig)
     _apply_styling(fig, params)
     chart_rules = _chart_rules()
+    if chart_rules is None:     # an older flograph
+        return fig
     found, _ = chart_rules.parse(f"{rules}\n{params.get('chart_rules') or ''}")
     chart_rules.apply_rules(fig, [rule for rule in found if rule.kind in (
         "axis", "refline", "layout")])
     return fig
+
+
+def _resolve_log(values, layers, rules: str) -> None:
+    """Let Plotly Express see the final scale before it sets the bounds.
+
+    A log range is stored in powers of ten, a linear one in amounts.
+    Where no scale is set later, the chart's own log tick stands.
+    """
+    if not (rules or values.get("chart_rules") or values.get("layout_json")
+            or any("log_x" in layer or "log_y" in layer
+                   or "layout_json" in layer for layer in layers)):
+        return
+    if not (values.get("shared_scale") or any(
+            _as_bound(values.get(name)) is not None for name in _RANGES)):
+        return
+    layout = _settings_alone(values, layers, rules).layout
+    accepted = _KIND_ARGS.get(values.get("kind", "line"), ())
+    for axis in "xy":
+        name = f"log_{axis}"
+        scale = layout[f"{axis}axis"].type
+        if name in accepted and scale is not None:
+            values[name] = scale == "log"
 
 
 def _keep_names(fig, table, kwargs: dict) -> None:
@@ -2806,6 +2830,7 @@ def run(ctx, table, compare=None, style=None):
     # `read` is the table as the chart reads it: same rows, headings as text,
     # amounts as numbers. The `table` output stays as it came in.
     values, read = _named(ctx, table, kind)
+    _resolve_log(values, style_layers, style_rules)
     kwargs, ignored, totals = {}, [], None
     if len(table):
         kwargs, ignored = _build(values, read, px, ctx=ctx)

@@ -443,6 +443,50 @@ class TestTheStyleInput:
         assert tuple(figure.layout.yaxis.range) == (0, 2)
 
     @both
+    @pytest.mark.parametrize("style_params, settings", [
+        ({"log_x": "on", "log_y": "on"}, {}),
+        ({"chart_rules": "axis x log"}, {"chart_rules": "axis y log"}),
+        ({}, {"layout_json": '{"xaxis": {"type": "log"}}', "log_y": True}),
+    ])
+    def test_the_charts_bounds_on_inherited_log_axes(
+            self, registry, type_id, table, style_params, settings):
+        """Min and Max are amounts even when the scale comes later (#173)."""
+        style = _style(registry, style_params) if style_params else None
+        params = {"kind": "line", "x": "units", "y": "units",
+                  "min_x": "1", "max_x": "100",
+                  "min_y": "10", "max_y": "1000", **settings}
+        result = _styled(registry, type_id, params, table, style)
+        for fig in result if type_id == PER_VALUE else [result]:
+            assert fig.layout.xaxis.type == fig.layout.yaxis.type == "log"
+            assert fig.layout.xaxis.range == pytest.approx((0, 2))
+            assert fig.layout.yaxis.range == pytest.approx((1, 3))
+
+    def test_log_rule_pads_the_free_end_on_the_same_scale(self, registry, table):
+        params = {"max_y": "1000"}
+        own = _styled(registry, PER_VALUE, dict(params, log_y=True), table, None)
+        rule = _styled(registry, PER_VALUE, dict(params, chart_rules="axis y log"),
+                       table, None)
+        for expected, actual in zip(own, rule):
+            assert actual.layout.yaxis.range == expected.layout.yaxis.range
+
+    @both
+    def test_a_linear_rule_overrides_log(self, registry, type_id, table):
+        params = {"min_y": "10", "max_y": "1000", "log_y": True,
+                  "chart_rules": 'layout {"yaxis":{"type":"linear"}}'}
+        fig = _first(_styled(registry, type_id, params, table, None))
+        assert fig.layout.yaxis.type == "linear"
+        assert fig.layout.yaxis.range == (10, 1000)
+
+    @both
+    def test_a_later_style_can_turn_log_off(self, registry, type_id, table):
+        first = _style(registry, {"log_y": "on"})
+        style = _style(registry, {"log_y": "off"}, style=first)
+        params = {"min_y": "10", "max_y": "1000"}
+        fig = _first(_styled(registry, type_id, params, table, style))
+        assert fig.layout.yaxis.type == "linear"
+        assert fig.layout.yaxis.range == (10, 1000)
+
+    @both
     def test_the_reference_line_keeps_its_dash(self, registry, type_id,
                                                table):
         """Plotly Style calls it line_dash; the chart nodes ref_dash."""
