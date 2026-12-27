@@ -1266,6 +1266,8 @@ class MainWindow(QMainWindow):
         if not why_not:
             self.settings.setValue(schedule_watch.ON, bool(enabled))
         self._show_schedules_or_not()
+        if self.schedules.on and not enabled and not why_not:
+            why_not = self.schedules.why_not_off()  # one has just been made
         dialog = self._settings_dialog
         if dialog is not None and self.schedules.on != bool(enabled):
             QTimer.singleShot(0, lambda: dialog.refresh_from(self))

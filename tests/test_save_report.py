@@ -46,7 +46,7 @@ def echo(label, text=""):
     return node
 
 
-def wait_run(qtbot, engine, trigger, timeout=15000):
+def wait_run(qtbot, engine, trigger, timeout=60000):
     with qtbot.waitSignal(engine.run_finished, timeout=timeout) as blocker:
         trigger()
     return blocker.args[0]

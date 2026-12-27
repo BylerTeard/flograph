@@ -1439,11 +1439,12 @@ def test_a_run_that_does_not_end(qtbot, window, windows, flow, show, ahead):
     assert window._title_bar._schedule_light == "grey"
     assert not window.schedules.known[0].needs_a_look
     dialog = window.schedules._dialog
-    ahead(days=1, minutes=30)
+    later = ahead(days=1, minutes=30)       # two dates on, late in the evening
     look(qtbot, window)
-    began = runlog.last(one.flow).started
-    words = (f"unning since yesterday at {began:%H:%M}, so it was not started "
-             f"again today at {one.when.at}.")
+    began = schedules.since_in_words(runlog.last(one.flow).started, later)
+    due = schedules.moment_in_words(
+        schedules.last_due(one.when, later), later)
+    words = f"unning since {began}, so it was not started again {due}."
     assert f"R{words}" in texts(dialog)
     assert window._title_bar._schedule_light == "amber"
     assert words in window._title_bar._schedule_btn.toolTip()
@@ -3184,14 +3185,31 @@ class TestOffByDefault:
         """The task is made all the same, so it has to be on show."""
         report(flow)
         dialog = show(flow)
-        button(dialog, "start").click()
-        window.set_schedules_enabled(False)
+        with late(schedule_dialog, "_keep"):
+            button(dialog, "start").click()
+            window.set_schedules_enabled(False)
+            assert not window.schedules_enabled()
         settle(qtbot, window)
         assert len(windows.held) == 1 and window.schedules_enabled()
         said, = notices(window)
         assert "Weekly Sales still has a schedule on this PC. Click" in said
         shows = self.ways_in(window)
         assert shows["menu"] and shows["clock"]
+
+    def test_one_that_is_made_just_as_they_are_turned_off(
+            self, qtbot, window, windows, flow, monkeypatch):
+        """Its file was not there at the first look, and is at the second."""
+        told, first = [], [[]]
+        monkeypatch.setattr(QMessageBox, "information",
+                            lambda parent, title, text: told.append(text))
+        scheduled(flow, windows)
+        there = window.schedules.still_here
+        monkeypatch.setattr(window.schedules, "still_here",
+                            lambda: first.pop() if first else there())
+        window.set_schedules_enabled(False)
+        settle(qtbot, window)
+        assert window.schedules_enabled() and window.schedules._is_open()
+        assert len(told) == 1 and told[0].startswith("Weekly Sales still has")
 
     def test_a_notice_goes_with_them(self, qtbot, at_the_window, windows,
                                      flow):

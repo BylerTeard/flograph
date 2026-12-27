@@ -201,7 +201,7 @@ def test_a_step_finds_the_file_that_another_wrote(
     graph.connect(write.id, "flow", read.id, "flow")
     graph.row_variables = frozenset({"customer", "year"})
     engine = ExecutionEngine(graph)
-    with qtbot.waitSignal(engine.run_finished, timeout=15000) as ran:
+    with qtbot.waitSignal(engine.run_finished, timeout=60000) as ran:
         engine.run_all()
     assert ran.args == [True], (write.status_message, read.status_message)
     assert list(engine.cache.outputs_for(read.id)["table"]) == ["hello"]

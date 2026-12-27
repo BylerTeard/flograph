@@ -1529,8 +1529,11 @@ def test_what_is_made_once_for_all_when_a_process_dies(flow, mode):
 def test_what_the_row_that_dies_has_sent_counts(flow):
     """Own code that looks as if it sends something. What only works something
     out is not named."""
-    dies(flow, "import os, time; time.sleep(2); os._exit(9)")
     sent = flow.folder / "sent"
+    dies(flow, "import os, time; "
+               "[time.sleep(0.05) for _ in range(1000) "
+               f"if not os.path.exists({str(sent)!r})]; "
+               "time.sleep(2); os._exit(9)")
     flow.step("Send", script=f"""
 NODE = {{"label": "Send", "category": "Test", "version": "1.0", "inputs": [],
         "outputs": [("out", "any")]}}

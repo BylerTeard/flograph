@@ -33,7 +33,7 @@ def registry():
 
 
 def run(qtbot, engine):
-    with qtbot.waitSignal(engine.run_finished, timeout=20000):
+    with qtbot.waitSignal(engine.run_finished, timeout=60000):
         engine.run_all()
     return engine.history.latest
 

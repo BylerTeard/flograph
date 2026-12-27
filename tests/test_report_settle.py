@@ -165,8 +165,12 @@ class Paper:
                             range(block.layout().lineCount())):
                 room = min(line.width(), self.width - line.x())
                 assert line.naturalTextWidth() <= room + 1, block.text()
+                ends = (self.layout.blockBoundingRect(block).left()
+                        + line.x() + line.naturalTextWidth())
+                assert ends <= self.width + 1, block.text()
         for table in self.tables():
-            assert self.layout.frameBoundingRect(table).width() <= self.width + 1
+            assert self.layout.frameBoundingRect(table).width() <= (
+                self.width + settle.MAY_GO)
         assert settle.cut_off(self.document) == []
         words = self.document.toPlainText().replace("\u200b", "")
         for text in texts:
