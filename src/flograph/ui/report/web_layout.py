@@ -548,6 +548,8 @@ LAYOUT_JS = r"""
       if (node.nodeType === 1 && (node.tagName === "SCRIPT" || node.tagName === "STYLE")) {
         return;
       }
+      // when the data was read goes for all of them: it stands under each
+      if (node.nodeType === 1 && node.classList.contains("fg-read")) { return; }
       if (node.nodeType === 1 && starts.indexOf(node) !== -1) {
         current = document.createElement("section");
         current.className = "fg-page";

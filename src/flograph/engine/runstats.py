@@ -50,6 +50,14 @@ class NodeRun:
     # reading several nodes share and cannot be read as this node's own
     # appetite — see ProcessSampler.
     concurrent: int = 1
+    # The files it says it wrote, as full paths. For `flograph run --record`;
+    # not in to_dict, which goes into the project, and that is handed to
+    # people who have no business knowing where things lie on this PC.
+    wrote: list[str] = field(default_factory=list)
+    # Of a Run Flow with a table: {a report: the customer it is for}, and the
+    # customers whose report could not be made. See sources.has_made.
+    reports_for: dict[str, str] = field(default_factory=dict)
+    no_report_for: list[str] = field(default_factory=list)
 
     @property
     def finished(self) -> float:

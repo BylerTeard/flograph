@@ -164,6 +164,20 @@ month, the first Run takes the earlier rows of that month away. Copy the folder
 before that, and partition by day as well, into a new folder. After a run that
 left a folder with fewer rows than it had, the step says so.
 
+**Save Report, Save Report Markdown, Run Flow and Write Parquet run once more.**
+They have changed in this version, so the first Run does them again, with
+everything below them, also when nothing else has changed. If a step below one
+of them sends the report, it sends it again. With **If the file exists** set to
+*Add a number* there is one file more.
+
+**Reports look a little different.** Numbers and dates stay on one line, and a
+table too wide for the paper gets smaller letters, so pages can begin in other
+places. A report ends with a line that says when its data was read, which can be
+switched off. Links on a web page have the colour that its theme gives them,
+and are blue on paper. And a report, or another file, whose name comes from a `${name}`
+can have another name than before, such as `Beta- West.pdf` on Windows. See
+[[Dashboards and Reports]].
+
 ## Many flows at once
 
 ```bash
@@ -180,7 +194,8 @@ the details. Nothing is written.
 The exit code is **0** if no figure changes, **1** if one does or a step now
 stops with an error, and **2** if not everything could be checked.
 
-[[Running Headless|A scheduled run]] works everything out afresh, so its first
-one after an update gives the new figures without a word. Check those flows
-before you update the computer they run on: install the new flograph on your
-own computer first, and check a copy of them there.
+A [[Scheduled Flows|scheduled run]] works everything out afresh, so its first
+one after an update gives the new figures. Its log begins with what the update
+corrected in the steps of the flow, but it can't say which figures that changed.
+So check those flows before you update the computer they run on: install the new
+flograph on your own computer first, and check a copy of them there.

@@ -15,6 +15,10 @@ os.environ.setdefault("FLOGRAPH_MEMORY_ADAPT", "0")
 # and a test that asks "has the run started?" on the next line would fail for
 # it. Tests about the slow path set scheduler.CHECK_PATIENCE_S themselves.
 os.environ.setdefault("FLOGRAPH_CHECK_PATIENCE", "20")
+# Nothing in the suite may put a task into Windows, take one out or start one,
+# show a Windows notification or register a name for them. Set, not defaulted:
+# there is no reason to run the tests without it.
+os.environ["FLOGRAPH_SCHEDULER"] = "off"
 
 import atexit
 import shutil

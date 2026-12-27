@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tests.headless_runs import STEP, Flow, ran
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -113,6 +115,20 @@ def test_the_bundle_reports_its_own_version_not_a_pip_install_s(tmp_path):
     assert bundled == expected
     # the whole point: the metadata is there, says something else, and loses
     assert running == expected
+
+
+def test_a_step_finds_the_file_beside_its_flow(tmp_path, registry):
+    """Started as a schedule starts it. In the window it is found as well."""
+    (tmp_path / "work").mkdir()
+    flow = Flow(registry, tmp_path / "work")
+    (flow.folder / "prices.py").write_text("PRICE = 7")
+    (flow.folder / "random.py").write_text("raise SystemExit('not this one')")
+    flow.step("Price", text="it", script=STEP.replace(
+        "    ctx.log(", "    import prices, random\n    ctx.log("))
+    flow.save()
+    result = flow.run(python=("-P", str(_build(tmp_path)), "run",
+                              str(flow.path)))
+    assert result.returncode == 0 and ran(result) == ["Price"], result.stderr
 
 
 def test_the_generated_version_module_stays_out_of_the_source_tree():

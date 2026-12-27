@@ -739,6 +739,27 @@ CORRECTIONS: tuple[Correction, ...] = (
     Correction("flograph.ml.train_test_split", "1.1", "0.1.32",
                "A column to stratify by whose heading is a number was not "
                "found, and an empty table stopped the step."),
+    Correction("flograph.io.save_report", "1.1", "0.1.32",
+               "A value in Save to with a point in it could save the report"
+               " without its ending, and on Windows one with a colon, such "
+               "as Beta: West, saved it where no program shows it, so look "
+               "for reports that seem to be missing."),
+    Correction("flograph.io.save_report", "1.1", "0.1.32",
+               "The picture of a Show Plot had the shape of whichever card "
+               "or tile had shown it last, and where a report gives the "
+               "status of the flow it said that it was running."),
+    Correction("flograph.io.save_report", "1.1", "0.1.32",
+               "A report with columns side by side was not saved again when "
+               "a chart or table in one of the columns changed, so the file "
+               "kept the old one."),
+    Correction("flograph.io.save_report_markdown", "1.1", "0.1.32",
+               "A value in Save to with a point in it could save the text "
+               "without its ending, and on Windows one with a colon, such "
+               "as Beta: West, saved it where no program shows it."),
+    Correction("flograph.scripting.run_flow", "1.4", "0.1.32",
+               "A value that a control of the child flow doesn't take, such "
+               "as 120 for a slider that ends at 100, was changed without a "
+               "word, where the step now stops."),
 )
 
 

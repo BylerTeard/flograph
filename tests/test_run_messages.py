@@ -113,6 +113,25 @@ def test_a_step_that_goes_by_the_date_says_that_instead(
         "run again because the date has changed: As of")
 
 
+def test_so_does_one_that_could_do_only_a_part(qtbot, opened):
+    """A Run Flow with a table, when a row of it failed."""
+    win, *_ = opened
+    rows = win.graph.add_node(win.registry.instantiate("flograph.input.date"))
+    win.graph.set_label(rows.id, "Statements")
+    win.graph.set_code(rows.id, """
+NODE = {"label": "Rows", "category": "Test", "version": "1.0", "inputs": [],
+        "outputs": [("out", "any")]}
+def run(ctx):
+    from flograph.core import clock
+    clock.note(clock.AGAIN)
+    return {"out": 1}
+""")
+    _run(qtbot, win)
+    _run(qtbot, win)
+    assert win.status_message() == (
+        "Run finished · run again because some rows had failed: Statements")
+
+
 def test_a_missing_file_is_named_and_its_result_kept(qtbot, opened):
     win, _read, shown, path = opened
     path.unlink()

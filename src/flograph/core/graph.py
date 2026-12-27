@@ -366,6 +366,9 @@ class Graph:
         # reference and wrong for offering one: a completion list holding
         # PATH, HOME and everything else the shell exported would be useless.
         self.env_keys: list[str] = []
+        #: The variables whose value is a cell of a table in this run, where a
+        #: flow is run once for each row. Runtime only: see varlinks.fill_path
+        self.row_variables: frozenset[str] = frozenset()
         # Which way round this flow reads a date like 03/04/2026: "day"
         # (3 April) or "month" (4 March), the same in every step of it. ""
         # is a flow that does not say, saved before there was a choice;

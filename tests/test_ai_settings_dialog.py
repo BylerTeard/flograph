@@ -336,6 +336,15 @@ class TestMigration:
         assert not mod.QSettings().contains("ai/api_key")
         assert _keys().get(profiles.load().active().key_name) == "sk-old"
 
+    def test_a_folder_that_can_not_be_written_stops_nothing(
+            self, tmp_path, monkeypatch):
+        """This is asked while the window starts, and it didn't open."""
+        mod.QSettings().setValue("ai/api_key", "sk-old")
+        (tmp_path / "file").write_text("no folder")
+        monkeypatch.setenv("FLOGRAPH_USER_DIR", str(tmp_path / "file" / "x"))
+        assert len(mod.load_profiles().profiles) == 1
+        assert mod.QSettings().value("ai/api_key") == "sk-old"
+
     def test_migrates_once(self):
         mod.QSettings().setValue("ai/model", "first")
         mod.load_profiles()

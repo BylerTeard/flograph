@@ -49,6 +49,11 @@ class ShortcutEntry:
     def is_default(self) -> bool:
         return self.action.shortcut() == self.default
 
+    def is_there(self) -> bool:
+        """Not so for a command of something that is turned off in the
+        settings: it is in no menu then, and has no row to change its key."""
+        return self.action.isVisible()
+
 
 class ShortcutRegistry(QObject):
     """The app's shortcuts, and any saved rebinds of them."""
@@ -140,8 +145,11 @@ class ShortcutRegistry(QObject):
         if entry is None:
             return None
         clash = self.owner_of(sequence, ignoring=key)
-        if clash is not None:
+        if clash is not None and clash.is_there():
             return clash.label
+        if clash is not None:       # it has to choose another one later
+            self._chosen.pop(clash.key, None)
+            self._settings.remove(f"{_PREFIX}{clash.key}")
         if sequence == entry.default:
             self._chosen.pop(key, None)
             self._settings.remove(f"{_PREFIX}{key}")

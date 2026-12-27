@@ -5,6 +5,8 @@ had gone and Qt WebEngine aborted the process on close ("Failed to restore
 OpenGL context after clean-up."). What can be checked headlessly is the
 order: web views and the window are gone before `main()` returns.
 """
+import subprocess
+import sys
 import threading
 import time
 
@@ -129,6 +131,75 @@ def test_a_report_being_laid_out_is_waited_for(qapp, lays_out):
     job.release()
     job._thread.join(10)
     assert not job._thread.is_alive()
+
+
+def test_what_windows_is_asked_is_waited_for_and_told_to_nobody(qapp):
+    """The Schedule window asks on a thread. What comes back after the window
+    has gone must not be sent through a Qt object that Python's exit is about
+    to delete, nor may Windows' own objects still be in use then."""
+    from flograph.ui import windows_tasks
+    begun, over, told = threading.Event(), threading.Event(), []
+
+    def slow():
+        begun.set()
+        time.sleep(0.3)
+        over.set()
+
+    windows_tasks.ask(lambda *answer: told.append(answer), slow)
+    assert begun.wait(10)
+    _tear_down(QWidget())
+    assert over.is_set()
+    qapp.processEvents()
+    assert told == []
+    # the next one that asks is answered again
+    windows_tasks.ask(lambda *answer: told.append(answer), int)
+    end = time.monotonic() + 30
+    while not told and time.monotonic() < end:
+        qapp.processEvents()
+    assert told == [(0, "")]
+
+
+def test_a_drive_that_does_not_answer_is_not_waited_for(qapp, monkeypatch):
+    from flograph.ui import windows_tasks
+    begun, go_on, told = threading.Event(), threading.Event(), []
+
+    def stuck():
+        begun.set()
+        go_on.wait(60)
+
+    windows_tasks.ask(lambda *answer: told.append(answer), stuck)
+    assert begun.wait(10)
+    windows_tasks.see_out(timeout=0.1)
+    assert not go_on.is_set()       # so it did not wait for it
+    go_on.set()
+    windows_tasks.see_out()
+    qapp.processEvents()
+    assert told == []
+
+
+LEAVES = """
+import sys, threading, time
+from PySide6.QtCore import QCoreApplication
+app = QCoreApplication([])
+from flograph.ui import windows_tasks
+begun = threading.Event()
+def stuck():
+    begun.set()
+    time.sleep(600)
+windows_tasks.ask(lambda *_answer: None, stuck)
+windows_tasks.ask(lambda *_answer: None, print, "asked before, begun after")
+assert begun.wait(60)
+windows_tasks.see_out(timeout=0.1)
+print("let go")
+"""
+
+
+def test_nor_does_it_keep_the_process():
+    """Python waits for the threads of a ThreadPoolExecutor before it ends,
+    however long they take. No window was left, and flograph still ran."""
+    done = subprocess.run([sys.executable, "-c", LEAVES], capture_output=True,
+                          text=True, timeout=120)
+    assert (done.returncode, done.stdout.strip()) == (0, "let go"), done.stderr
 
 
 def test_steps_are_told_before_the_window_goes(qapp, monkeypatch):

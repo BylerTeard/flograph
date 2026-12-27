@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from datetime import date, datetime, time
 from html import unescape
 
 from flograph.core.report import format_scalar
@@ -80,6 +81,28 @@ VALUE_SLACK = 4
 #: The value cell's own right padding, which Qt counts inside a stated
 #: width — so the width written is the text's plus this.
 VALUE_PADDING = 6
+
+
+#: The longest value one_line holds: a date with its time and zone, a phone
+#: number, an account number set in groups.
+LONGEST_HELD = 24
+
+_LETTERS = re.compile(r"[^\W\d_]+")
+_MONTHS = frozenset(
+    "january february march april may june july august september october "
+    "november december".split())
+
+
+def one_line(text: str) -> bool:
+    """Whether `text` is a number, a date or a short code, which is read in
+    one piece and so stays on one line: `1,240,311.25`, `22 December 2026`,
+    `INV-2026-00412`, `+44 20 7946 0991`. Anything with a word in it is not.
+    """
+    text = text.strip()
+    return (len(text) <= LONGEST_HELD
+            and any(c.isdigit() for c in text)
+            and all(len(word) <= 4 or word.lower() in _MONTHS
+                    for word in _LETTERS.findall(text)))
 
 
 def frame_to_html(frame, rules=(), hidden=(), shown=(),
@@ -201,6 +224,7 @@ def frame_to_html(frame, rules=(), hidden=(), shown=(),
         total = len(frame)
         shown = frame.head(max_rows) if total > max_rows else frame
     styles = _cell_styles(frame, shown, columns, rules, paper)
+    shown = without_midnights(frame, shown)
     numeric = {c: _is_numeric(frame[c]) for c in columns}
     track = _track_width(width)
     stacked = bool(width) and int(width) < STACK_BELOW
@@ -424,8 +448,8 @@ def _special_tr(special, plan, columns, specials, numeric, layout_rules,
     for column, name in zip(columns, names):
         style = found.get(name)
         if name in special.values:
-            text = tt.cell_text(special.values[name], plan.how(name), rules,
-                                name)
+            text = _as_date(tt.cell_text(special.values[name],
+                                         plan.how(name), rules, name))
         elif special.kind == "total" and name == where:
             text = special.label
         else:
@@ -445,9 +469,9 @@ def _special_tr(special, plan, columns, specials, numeric, layout_rules,
     if lead:
         indent = "\u00a0" * 4 * max(0, special.level)
         if special.kind == "group":
-            text = f"{indent}{special.label} ({special.count:,})"
+            text = f"{indent}{_as_date(special.label)} ({special.count:,})"
         elif special.kind == "subtotal":
-            text = f"{indent}{special.label}"
+            text = f"{indent}{_as_date(special.label)}"
         else:
             text = special.label
         style = first
@@ -539,6 +563,42 @@ def _is_numeric(series) -> bool:
         return bool(is_numeric_dtype(series))
     except Exception:
         return False
+
+
+def without_midnights(frame, shown):
+    """`shown`, the first rows of `frame`, with a column of dates written as
+    dates. pandas has one type for a date and a moment, so a column of invoice
+    dates printed every one of them with `00:00:00`. Only when no row of the
+    table has a time of day."""
+    if not hasattr(shown, "isetitem"):
+        return shown                    # made by something else than pandas
+    from pandas.api.types import is_datetime64_any_dtype, is_object_dtype
+
+    def a_date(value) -> bool:
+        return isinstance(value, date) and (not isinstance(value, datetime)
+                                            or value.time() == time())
+
+    def dates(series) -> bool:
+        moments = series.dropna()
+        if is_object_dtype(series):
+            return all(map(a_date, moments))
+        return bool((moments == moments.dt.normalize()).all())
+
+    for at, kind in enumerate(frame.dtypes):    # two may have the same name
+        held = is_object_dtype(kind)
+        # the rows on show first: one with a time of day settles it
+        if ((held or is_datetime64_any_dtype(kind))
+                and dates(shown.iloc[:, at]) and dates(frame.iloc[:, at])):
+            column, shown = shown.iloc[:, at], shown.copy(deep=False)
+            shown.isetitem(at, column.map(lambda day: str(day)[:10],
+                                          na_action="ignore") if held
+                           else column.dt.strftime("%Y-%m-%d"))
+    return shown
+
+
+def _as_date(text: str) -> str:
+    """A group's name or a total that is a date, without its midnight."""
+    return text.replace(" 00:00:00", "")
 
 
 def _cell_styles(frame, shown, columns, rules, paper: bool) -> dict:
@@ -811,10 +871,11 @@ def _cell(value, style: "CellStyle | None", numeric: bool,
     column's `width` rule, which a browser is held to (see _fixed_box)."""
     text = _cell_text(value, style, spark_room, row_height,
                       align or ("right" if numeric else None), live)
-    if style is not None and style.bar is not None and live:
+    barred = style is not None and style.bar is not None
+    if barred and live:
         # the value takes the cell's own alignment, so it stays right
         text = _live_bar(text, style, stacked)
-    elif style is not None and style.bar is not None:
+    elif barred:
         text = _bar(text, style, numeric, track, stacked, value_width)
         numeric = False       # the bar table fills the cell; don't re-align
     css = []
@@ -851,6 +912,8 @@ def _cell(value, style: "CellStyle | None", numeric: bool,
         placement = ' align="right"' if numeric else ""
     if live and fixed:
         text = _fixed_box(text, fixed)
+    elif live and not barred and one_line(_text(value, style)):
+        placement += " nowrap"                # a bar's number is held anyway
     return f"<td{placement}{attrs}>{text}</td>"
 
 

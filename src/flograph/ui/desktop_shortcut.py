@@ -29,7 +29,6 @@ import os
 import struct
 import subprocess
 import sys
-from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha1
 from pathlib import Path
@@ -41,113 +40,16 @@ from PySide6.QtWidgets import (
     QMessageBox, QVBoxLayout,
 )
 
+from ..launch import (  # noqa: F401  (how a shortcut names this flograph)
+    Launch, display_command, module_importable, onefile_path, python_exe,
+    resolve_launch, source_launcher,
+)
 from ..paths import user_data_dir
 from . import theme
 from flograph.ui import theme as _theme  # noqa: E402
 
 # Windows only: keep the probe's console window from flashing up.
 _NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-
-
-# ------------------------------------------------------------ what to launch
-
-@dataclass(frozen=True)
-class Launch:
-    """The command a shortcut should run, and why it looks like that."""
-
-    argv: list[str]
-    workdir: str | None
-    kind: str          # "onefile" | "module" | "source"
-    note: str          # one line for the dialog
-
-
-def python_exe() -> str:
-    """The interpreter to launch with — pythonw.exe where it exists, so a
-    Windows shortcut doesn't drag a console window along behind the app."""
-    exe = Path(sys.executable)
-    if sys.platform == "win32":
-        gui = exe.with_name("pythonw.exe")
-        if gui.exists():
-            return str(gui)
-    return str(exe)
-
-
-def onefile_path(main_module=None) -> str | None:
-    """The path of the running single-file bundle, or None.
-
-    The bundle unpacks itself to a temp dir that is deleted at exit, so the
-    only durable thing to point a shortcut at is the .py the user was handed
-    — which is `__main__` itself, identified by the base64 blob it carries.
-    """
-    module = main_module if main_module is not None else sys.modules.get("__main__")
-    if module is None or not hasattr(module, "_BUNDLE_B64"):
-        return None
-    path = getattr(module, "__file__", None)
-    return str(Path(path).resolve()) if path else None
-
-
-def module_importable(python: str | None = None) -> bool:
-    """Whether a *fresh* interpreter can `import flograph` on its own.
-
-    PYTHONPATH is dropped for the probe: the shortcut will be double-clicked
-    from a desktop that has no idea what this process's environment was, so
-    anything that only works because of it is a false yes.
-    """
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
-    try:
-        proc = subprocess.run(
-            [python or sys.executable, "-c",
-             "import importlib.util,sys;"
-             "sys.exit(0 if importlib.util.find_spec('flograph') else 1)"],
-            env=env, timeout=30, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, creationflags=_NO_WINDOW,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return proc.returncode == 0
-
-
-def source_launcher() -> str | None:
-    """`<repo>/main.py` when running from an uninstalled checkout."""
-    repo = Path(__file__).resolve().parent.parent.parent.parent
-    launcher = repo / "main.py"
-    return str(launcher) if launcher.exists() else None
-
-
-def resolve_launch(project: str | None = None, *, main_module=None,
-                   probe=None) -> Launch:
-    """Work out how this flograph was started, and how to start it again."""
-    python = python_exe()
-    importable = probe if probe is not None else module_importable
-
-    bundle = onefile_path(main_module)
-    if bundle:
-        argv, workdir, kind = [python, bundle], str(Path(bundle).parent), "onefile"
-        note = f"Runs the one-file bundle {Path(bundle).name} with this environment's Python."
-    elif importable(sys.executable):
-        argv, workdir, kind = [python, "-m", "flograph"], None, "module"
-        note = "Runs the installed flograph package with this environment's Python."
-    elif (launcher := source_launcher()):
-        argv, workdir, kind = [python, launcher], str(Path(launcher).parent), "source"
-        note = ("flograph isn't installed in this environment, so the shortcut "
-                f"runs the checkout's {Path(launcher).name} directly.")
-    else:
-        argv, workdir, kind = [python, "-m", "flograph"], None, "module"
-        note = ("Couldn't confirm flograph is importable — the shortcut still "
-                "runs `-m flograph`, so check it opens before relying on it.")
-
-    if project:
-        argv = [*argv, str(project)]
-        workdir = str(Path(project).parent)
-    return Launch(argv=argv, workdir=workdir, kind=kind, note=note)
-
-
-def display_command(launch: Launch) -> str:
-    """The command as the user would have to type it."""
-    if sys.platform == "win32":
-        return subprocess.list2cmdline(launch.argv)
-    import shlex
-    return shlex.join(launch.argv)
 
 
 # ------------------------------------------------------------------ where to

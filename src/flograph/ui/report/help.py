@@ -202,12 +202,15 @@ not a node. <code>![[flograph.status]]</code> is a coloured pill: up to
 date, out of date, running or failed, with when the flow last ran and how
 long it took. It redraws as a run starts and ends. The rest are plain words,
 so they sit inside a sentence:</p>
-<p><code>Data as of ![[flograph.last_run]] on ![[flograph.date]].</code></p>
+<p><code>Figures from ![[flograph.data_read]].</code></p>
 <table cellspacing="0" cellpadding="4">
 <tr><td><code>![[flograph.status]]</code></td>
     <td>the flow's state, the last run and how long it took</td></tr>
 <tr><td><code>flograph.date</code>, <code>flograph.time</code></td>
     <td>today's date, and the time the page was drawn</td></tr>
+<tr><td><code>flograph.data_read</code></td>
+    <td>when the data on the page was read. It takes the place of the line
+        that says so at the end</td></tr>
 <tr><td><code>flograph.last_run</code>, <code>run_time</code>,
         <code>run_result</code></td>
     <td>when the last run finished, how long it took, and whether it was OK,
@@ -286,6 +289,10 @@ preview shows the real pages, so what you see is what prints.</p>
 <p>So a footer of <code>Page {{page}} of {{pages}}</code> reads
 "Page 3 of 11". An unknown field is left on the page as written, so a typo
 shows rather than disappearing.</p>
+<p>A report ends with a small line that says when its data was read. For
+what was frozen, that is when it was read before that. Untick <b>Say at the
+end when the data was read</b> to leave the line out, or say it yourself
+with <code>{{read}}</code>.</p>
 
 <h3>Web layout</h3>
 <p>In the <b>Web</b> preview, <b>Web Layout &#9662;</b> takes Page Setup's

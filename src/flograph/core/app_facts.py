@@ -22,7 +22,8 @@ from __future__ import annotations
 import os
 import time
 import weakref
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Callable, Optional
 
@@ -34,6 +35,7 @@ FACTS = {
     "status": "the flow's state — up to date, out of date, running, failed",
     "date": "today's date",
     "time": "the time now, when the page was drawn",
+    "data_read": "when the data on the page was read",
     "last_run": "when the last run finished",
     "run_time": "how long the last run took",
     "run_result": "how the last run ended — OK, failed or stopped",
@@ -72,6 +74,9 @@ class AppState:
     #: node has a result: what a run goes by when it leaves a node out.
     run_flags: Optional[Callable] = None
     has_result: Optional[Callable[[str], bool]] = None
+    #: In a report that a run saves: the steps that run has yet to get
+    #: through. They are on their way, and not out of date.
+    to_come: frozenset = frozenset()
 
 
 _providers: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
@@ -83,6 +88,33 @@ def set_provider(graph, provider: Callable[[], AppState]) -> None:
     _providers[graph] = provider
 
 
+def of_engine(engine, file_path: str = "") -> AppState:
+    """What there is to say of the flow this engine runs: the same whether a
+    window has it open or `flograph run` does."""
+    record = engine.history.latest
+    return AppState(file_path=file_path, running=engine.active,
+                    last_run=_as_last_run(record) if record else None,
+                    held=lambda nid: engine.run_flags().manual(nid),
+                    run_flags=engine.run_flags, has_result=engine.cache.has)
+
+
+def _as_last_run(record) -> LastRun:
+    return LastRun(finished=record.when + record.wall_time,
+                   seconds=record.wall_time, ok=record.ok,
+                   cancelled=record.cancelled)
+
+
+def of_run_so_far(engine) -> AppState:
+    """What a report says that is saved in the middle of a run: how that run
+    has gone up to there. "Running…" would stand in the file for good."""
+    state, so_far = state_for(engine.graph), engine.so_far()
+    if so_far is None:
+        return state
+    record, to_come = so_far
+    return replace(state, running=False, last_run=_as_last_run(record),
+                   to_come=to_come)
+
+
 def state_for(graph) -> AppState:
     provider = _providers.get(graph) if graph is not None else None
     if provider is None:
@@ -91,6 +123,21 @@ def state_for(graph) -> AppState:
         return provider() or AppState()
     except Exception:       # a window part-way through closing
         return AppState()
+
+
+@contextmanager
+def given(graph, state: AppState):
+    """`graph`'s facts are read from `state` for as long as this lasts: for a
+    report that is saved in the middle of a run."""
+    before = _providers.get(graph)
+    set_provider(graph, lambda: state)
+    try:
+        yield
+    finally:
+        if before is None:
+            _providers.pop(graph, None)
+        else:
+            set_provider(graph, before)
 
 
 def fact_name(ref) -> Optional[str]:
@@ -132,7 +179,7 @@ def status(graph, state: Optional[AppState] = None,
         return Status("failed", _join(f"{failed} {noun} failed", when))
     if run is not None and run.cancelled:
         return Status("stopped", _join("Last run stopped", when))
-    stale = _out_of_date(graph)
+    stale = _out_of_date(graph, state.to_come)
     waiting = _runnable(graph)
     if stale and stale == len(waiting) and run is None:
         return Status("never", "Not run yet")
@@ -166,10 +213,11 @@ def failed(node) -> bool:
     return _status(node) == "error"
 
 
-def _out_of_date(graph) -> int:
+def _out_of_date(graph, to_come=frozenset()) -> int:
     # a frozen node with a result is on the one it was told to keep, and a
     # report shows that without a word (ui.report.render)
-    return sum(1 for node in _runnable(graph) if node.dirty
+    return sum(1 for node in _runnable(graph)
+               if node.dirty and node.id not in to_come
                and not (node.frozen and _status(node) == "done"))
 
 
@@ -220,6 +268,8 @@ def value(name: str, graph, state: Optional[AppState] = None,
         return datetime.fromtimestamp(now).strftime("%d %B %Y").lstrip("0")
     if name == "time":
         return datetime.fromtimestamp(now).strftime("%H:%M")
+    if name == "data_read":
+        return UNKNOWN      # only what draws the page knows what is on it
     if name == "last_run":
         return clock(run.finished, now) if run else "not run yet"
     if name == "run_time":
@@ -235,7 +285,7 @@ def value(name: str, graph, state: Optional[AppState] = None,
     if name == "nodes":
         return str(len(graph.nodes))
     if name == "out_of_date":
-        return str(_out_of_date(graph))
+        return str(_out_of_date(graph, state.to_come))
     if name == "failed":
         return str(_failed(graph))
     if name == "file":

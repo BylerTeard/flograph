@@ -69,10 +69,25 @@ Background execution runs on a single-thread pool (per-node isolation).
 | `cache.py` | Output cache keyed by (node_id, output_port) |
 | `cache_persistence.py` | Optional persistence; caches are NOT saved in .flograph files |
 | `context.py` | `ctx` object: `log()`, `check_cancelled()`, `params`, `progress()` |
-| `headless.py` | CLI runner for `python -m flograph.engine.headless` |
+| `headless.py` | CLI runner for `python -m flograph.engine.headless`; saves reports too |
+| `runlog.py` | The record and log of a run with nobody there (no Qt) |
+| `outline.py` | What a saved flow makes, sends and leaves out, without running it |
+| `data_read.py` | When the data behind a report was read |
+| `flow_rows.py`, `rows_run.py` | Run Flow with a table: the half in the step, the half in the child |
 | `errors.py` | Error types: execution failure, type mismatch |
 | `introspect.py` | Inspect node inputs/outputs without running |
 | `__init__.py` | Re-exports |
+
+### Runs with nobody there (beside `cli.py`, no Qt, but for the `ui/` ones)
+
+| File | Purpose |
+|------|---------|
+| `launch.py` | How this flograph is started again: from a shortcut, a schedule, a child process |
+| `unattended.py` | `--unattended`, `--timeout`, `--schedule`: watches a run, note beside an old report |
+| `notifications.py` | Windows' notifications, also when flograph itself can't start (only Python's own modules) |
+| `schedules.py` | A schedule's file, when it is due, the task for Windows, the line for cron |
+| `ui/windows_tasks.py` | The only code that talks to Windows Task Scheduler |
+| `ui/schedule_dialog.py`, `ui/schedule_watch.py` | Run ▸ Schedule…; the clock, the start screen's notes, the notice |
 
 ### nodes/ (53 scripts across 6 categories)
 Each `.py` file is a node script **loaded as text**, never imported. Script

@@ -154,6 +154,9 @@ what changed: Diff Tables
 gdpr: PII Scan
 slack: Notify
 mail merge: Draft Emails
+mail merge: Run Flow
+one report per customer: Run Flow
+for each row: Run Flow
 outliers: Outlier Detection
 random forest: Train Model
 chatgpt: LLM Enrich
@@ -193,6 +196,10 @@ class TestWhatItFinds:
     def test_a_name_comes_before_an_everyday_word(self, registry):
         """People who know the names have typed "merge" for Merge Columns."""
         assert labels(registry, "merge")[:2] == ["Merge Columns", "Join"]
+
+    def test_a_mail_merge_is_for_emails_first(self, registry):
+        assert labels(registry, "mail merge")[:2] == [
+            "Draft Emails", "Run Flow"]
 
     def test_the_word_it_was_found_by(self, registry):
         assert registry.find("vlookup")[0].why == "vlookup"

@@ -279,6 +279,8 @@ table[style*="border-style:none"] .fg-chart { width: 100% !important; }
    specific than their `.flograph-table > tbody > tr > td`, so it wins
    wherever it sits in the page (flograph issue #135). */
 .flograph-table.fg-wrap > tbody > tr > td { white-space: normal; }
+/* ...but not a number, a date or a code (core/table_html.one_line) */
+.flograph-table.fg-wrap > tbody > tr > td[nowrap] { white-space: nowrap; }
 /* a column with a `width` rule: held to it (core/table_html._fixed_box) */
 .fg-fixed { overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
 /* a cell's icons sit on its line, whatever a theme does to a picture: two

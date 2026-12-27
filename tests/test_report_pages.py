@@ -348,6 +348,15 @@ class TestEmbeddingAReportCardOnAPage:
         graph.set_param(card.id, "text", "![[a]]")
         assert 'src="embed:0"' in html_of("![[Summary]]", env)
 
+    def test_the_columns_of_a_card_are_columns_on_the_page_too(self, carded,
+                                                               env, qapp):
+        graph, _cache, card, _source = carded
+        graph.set_param(card.id, "text",
+                        "```columns\nLeft\n---\n![[a]]\n```\n")
+        html = html_of("![[Summary]]", env)
+        assert "<table" in html and "48,250" in html
+        assert "```" not in html and "monospace" not in html    # not as code
+
     def test_a_nested_embed_resolves_the_card_s_inputs_first(self, carded,
                                                              env):
         """A card embedded on a page still resolves its own inputs first,

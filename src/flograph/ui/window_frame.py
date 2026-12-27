@@ -288,11 +288,22 @@ def _folder(p: QPainter, r: QRectF, color: QColor) -> None:
     p.drawPath(body)
 
 
+def _clock(p: QPainter, r: QRectF, color: QColor) -> None:
+    """A clock face — the flow runs by itself."""
+    w = r.width()
+    p.setPen(_pen(color, max(1.4, w * 0.095)))
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(r.adjusted(w * 0.16, w * 0.16, -w * 0.16, -w * 0.16))
+    middle = r.center()
+    p.drawLine(middle, QPointF(middle.x(), middle.y() - w * 0.20))
+    p.drawLine(middle, QPointF(middle.x() + w * 0.15, middle.y() + w * 0.07))
+
+
 _GLYPHS = {
     "logo": _logo, "hamburger": _hamburger, "chevron": _chevron, "save": _save,
     "clear_cache": _clear_cache, "star": _star, "star_filled": _star_filled,
     "save_as": _save_as, "export": _export, "new_doc": _new_doc,
-    "folder": _folder, "sparkle": _sparkle,
+    "folder": _folder, "sparkle": _sparkle, "clock": _clock,
     "min": _min, "max": _max, "restore": _restore, "close": _close,
 }
 
@@ -305,6 +316,14 @@ _SWITCHER_GAP = 5
 def frame_icon(kind: str, color: QColor | None = None,
                pt: int = _ICON_PT) -> QIcon:
     return _glyph_icon(_GLYPHS[kind], color or _fg(), pt)
+
+
+def schedule_icon(light: str) -> QIcon:
+    """The clock of a flow with a schedule, in the colour of how it is doing:
+    green, amber, red, or that of the bar where there is nothing to say yet."""
+    return frame_icon("clock", {
+        "green": toolbar_style.RUN, "amber": toolbar_style.RESET,
+        "red": toolbar_style.STOP}.get(light))
 
 
 def _glyph_icon(fn, color: QColor, pt: int) -> QIcon:
@@ -514,6 +533,7 @@ QWidget#recent_row { background: transparent; }
 QWidget#recent_row:hover { background: #34363f; }
 QLabel#recent_name { color: #f3f4f6; }
 QLabel#recent_path { color: #8b8f99; }
+QLabel#recent_path[light="red"] { color: #ef4444; }
 QToolButton#star_btn { background: transparent; border: none;
                        border-radius: 4px; padding: 3px; }
 QToolButton#star_btn:hover { background: #3d404a; }
@@ -951,6 +971,16 @@ class TitleBar(QWidget):
         row.addSpacing(4)
         row.addWidget(self._project_btn)
 
+        # A flow that has a schedule, and no other: see set_schedule
+        self._schedule_light = ""
+        self._schedule_btn = QToolButton()
+        self._schedule_btn.setObjectName("schedule_btn")
+        self._schedule_btn.setToolTip("Schedule")
+        self._schedule_btn.clicked.connect(
+            lambda: window.schedules.show())
+        self._schedule_btn.hide()
+        row.addWidget(self._schedule_btn)
+
         # Only on screen when it matters: no button while everything is
         # saved, and its own label ("Save Changes") once it appears.
         self._save_btn = _ProgressButton()
@@ -1087,6 +1117,7 @@ class TitleBar(QWidget):
         self._run_sel_btn.setIcon(toolbar_style.toolbar_icon("run_selected"))
         self._reset_btn.setIcon(toolbar_style.toolbar_icon("reset_caches"))
         self._flo_btn.setIcon(frame_icon("sparkle", theme.BUTTON_ACCENT))
+        self._schedule_btn.setIcon(schedule_icon(self._schedule_light))
         self._btn_min.setIcon(frame_icon("min"))
         self._btn_close.setIcon(frame_icon("close"))
         self._sync_max_button()
@@ -1198,6 +1229,17 @@ class TitleBar(QWidget):
         (and a flow is on screen)."""
         self._flo_wanted = bool(shown)
         self._flo_btn.setVisible(self._run_shown and self._flo_wanted)
+
+    # -- schedule --------------------------------------------------
+
+    def set_schedule(self, light: str, tip: str) -> None:
+        """The clock beside the name of a flow that has a schedule: `light` is
+        how its last run went, and without one there is no clock."""
+        self._schedule_light = light
+        self._schedule_btn.setVisible(bool(light))
+        if light:
+            self._schedule_btn.setIcon(schedule_icon(light))
+            self._schedule_btn.setToolTip(tip)
 
     # -- compact ---------------------------------------------------
 

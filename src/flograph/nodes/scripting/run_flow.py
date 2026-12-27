@@ -19,13 +19,25 @@ before flows had one goes by the order of this flow.
 **Always run child** runs the whole child flow on every Run. Tick it for a
 child that depends on something no file can show has changed: a database, a
 web address, or a Watch Folder.
+
+**One run for each row.** With a table wired in, the child is run once for
+each row of it, such as to save one report for each customer. A column gives
+its value to the variable of the same name in the child. For a column with
+another heading, write a line in **Variables**: `customer = {Customer Name}`,
+or `title = Statement for {Customer Name}`.
+
+What comes out is the table, with these columns after its own: `report` (the
+file that was saved), `status` (done, failed or not run), `message` (why),
+`seconds`, and `value` if the child has a Flow Output with the **Output name**.
+A row that fails doesn't stop the others. The Timeout is for each row. The
+child's data is read once, and all the reports are made from it.
 """
 NODE = {
     "label": "Run Flow",
     "category": "Scripting",
-    "version": "1.3",
+    "version": "1.4",
     "exclusive": True,
-    "inputs": [],
+    "inputs": [("table", "dataframe", {"optional": True})],
     "outputs": [("value", "any")],
 }
 PARAMS = [
@@ -38,23 +50,19 @@ PARAMS = [
     {"name": "always_run", "type": "bool", "label": "Always run child",
      "default": False},
     {"name": "variables", "type": "text", "label": "Variables",
-     "default": "", "placeholder": "one name=value per line"},
+     "default": "", "placeholder": "one name=value per line\n"
+                                   "with a table: customer={Customer Name}"},
 ]
 
 
-def run(ctx):
+def run(ctx, table=None):
     import json
-    import os
     import pickle
-    import subprocess
-    import sys
-    import tempfile
     import time
     from pathlib import Path
 
-    import psutil
-
     from flograph.core import dates
+    from flograph.engine import flow_rows
     from flograph.sources import note_reads
 
     project_text = str(ctx.params.get("project", "")).strip()
@@ -66,13 +74,13 @@ def run(ctx):
     if project.suffix.lower() not in {".flograph", ".flowf"}:
         raise ValueError("choose a .flograph or .flowf project")
     output_name = str(ctx.params.get("output", "")).strip()
-    if not output_name:
+    if not output_name and table is None:
         raise ValueError("enter the name of a Flow Output in the child project")
     timeout = int(ctx.params.get("timeout", 3600))
     if timeout < 1:
         raise ValueError("timeout must be at least one second")
 
-    overrides = []
+    variables = {}
     for line_number, line in enumerate(
             str(ctx.params.get("variables", "") or "").splitlines(), 1):
         line = line.strip()
@@ -83,25 +91,28 @@ def run(ctx):
         if not separator or not name.isidentifier():
             raise ValueError(
                 f"Variables line {line_number} must be name=value")
-        overrides.extend(("--var", f"{name}={value.strip()}"))
+        variables[name] = value.strip()
 
-    with tempfile.TemporaryDirectory(prefix="flograph-child-") as scratch:
+    if table is not None:
+        return {"value": flow_rows.run(ctx, table, project, variables,
+                                       output_name, timeout)}
+
+    with flow_rows.scratch_folder("flograph-child-") as scratch:
         output_file = Path(scratch) / "output.pkl"
         log_file = Path(scratch) / "child.log"
-        command = [
-            sys.executable, "-m", "flograph", "run", str(project),
+        args = [
+            str(project),
             "--capture-output", output_name,
             "--capture-file", str(output_file),
             "--date-order", dates.order(),
-            *overrides,
         ]
+        for name, value in variables.items():
+            args.extend(("--var", f"{name}={value}"))
         if ctx.params.get("always_run"):
-            command.append("--always-run")
+            args.append("--always-run")
         started = time.monotonic()
         with log_file.open("w", encoding="utf-8", errors="replace") as log:
-            process = subprocess.Popen(
-                command, cwd=project.parent, stdout=log,
-                stderr=subprocess.STDOUT, env=os.environ.copy())
+            process = flow_rows.start(args, project.parent, log)
             try:
                 while process.poll() is None:
                     ctx.check_cancelled()
@@ -110,40 +121,11 @@ def run(ctx):
                             f"child flow exceeded its {timeout}s timeout")
                     time.sleep(0.1)
             except BaseException:
-                # The whole tree, waited for, not just the process we
-                # started: a Windows venv's python.exe is a launcher, and the
-                # real interpreter beneath it exits a moment later, with the
-                # log still open until it does. Anything the child flow
-                # itself started would otherwise outlive it.
-                try:
-                    root = psutil.Process(process.pid)
-                    tree = [*root.children(recursive=True), root]
-                except psutil.NoSuchProcess:
-                    tree = []
-                for member in tree:
-                    try:
-                        member.terminate()
-                    except psutil.NoSuchProcess:
-                        pass
-                _, alive = psutil.wait_procs(tree, timeout=2)
-                for member in alive:
-                    try:
-                        member.kill()
-                    except psutil.NoSuchProcess:
-                        pass
-                psutil.wait_procs(alive, timeout=5)
-                process.wait()
+                flow_rows.stop(process)
                 raise
             return_code = process.returncode
 
-        try:
-            with log_file.open("rb") as stream:
-                stream.seek(0, os.SEEK_END)
-                stream.seek(max(0, stream.tell() - 65536))
-                tail = stream.read().decode("utf-8", errors="replace")
-        except OSError:
-            tail = ""
-        for line in tail.splitlines():
+        for line in flow_rows.last_words(log_file):
             ctx.log(line)
         if return_code:
             raise RuntimeError(

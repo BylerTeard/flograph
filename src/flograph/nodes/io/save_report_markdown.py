@@ -19,21 +19,22 @@ chart that fails does not stop it: the text is the same either way.
     {datetime}   both
 
 so `reports/{page} {date}.md` keeps one file a day. `${name}` flow
-variables work here too. Leave off the extension and `.md` is added; give
-it `.txt` (or anything else) and that is kept.
+variables work here too: `reports/${customer}`. What a file name can't hold,
+on Windows the colon in `Beta: West`, becomes a dash. An ending that you type
+is kept, such as `.txt`. Without one, or where a value ends the name, `.md` is
+added.
 
 **If the file exists**: Overwrite it, Add a number (`report (2).md`), or
-Fail.
+Fail. The old file stays whole until the new one is finished.
 
 **Outputs.** `path` is the file written; `markdown` is the page's text.
 
-The page is read from the flograph window, so a headless run (`flograph
-run`) cannot save one; the node fails there and says so.
+A run without the window (`flograph run`) saves the same file.
 """
 NODE = {
     "label": "Save Report Markdown",
     "category": "IO",
-    "version": "1.0",
+    "version": "1.1",
     "reads_report": "page",
     "inputs": [],
     "outputs": [("path", "string"), ("markdown", "string")],

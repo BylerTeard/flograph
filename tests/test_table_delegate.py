@@ -196,3 +196,32 @@ class TestAPillIsPainted:
         fimg, fcell = _marks(filled, 0, 0)
         edge = pimg.pixel(pcell.right() - 4, pcell.center().y())
         assert edge != fimg.pixel(fcell.right() - 4, fcell.center().y())
+
+
+class TestAPathThatIsWiderThanItsCell:
+    """Which files a run made is a column of paths."""
+
+    PATH = "C:\\Reports\\December\\Customers\\Northern-Region.pdf"
+
+    def ink(self, qtbot, height):
+        view = _table(qtbot, pd.DataFrame({"report": [self.PATH]}), "")
+        view.setRowHeight(0, height)
+        view.resize(340, 200)
+        image = view.viewport().grab().toImage()
+        cell = view.visualRect(view.model().index(0, 0))
+        background = image.pixel(cell.right() - 1, cell.top() + 1)
+        found = [(x, y) for x in range(cell.left() + 2, cell.right() - 2)
+                 for y in range(cell.top() + 2, cell.bottom() - 2)
+                 if image.pixel(x, y) != background]
+        across, down = zip(*found)
+        return (max(across) - min(across)) / cell.width(), max(down) - min(down)
+
+    def test_one_line_is_filled(self, qtbot):
+        """Not cut short after the first slash, to C:..."""
+        across, _down = self.ink(qtbot, 22)
+        assert across > 0.7
+
+    def test_a_row_made_taller_shows_more_of_it(self, qtbot):
+        _across, one = self.ink(qtbot, 22)
+        _across, more = self.ink(qtbot, 80)
+        assert more > 2 * one

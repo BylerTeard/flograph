@@ -35,11 +35,16 @@ CSV's path. A control with several outputs (Between's low/high) publishes
 cannot hold `${x}` *inside* other text, but it can hold a reference as its
 whole value — a binding — which is coerced to the param's type at dispatch
 (`coerce_bound`). The properties panel offers it as Use variable ▸.
+
+**A value in a file name is made to fit.** `out/${customer}.pdf` with
+*Beta: West* did not write what it says. See `fill_path`.
 """
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Collection, Optional
+
+from . import file_names
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .graph import Connection, Graph
@@ -57,6 +62,9 @@ SUBSTITUTABLE = frozenset({
     "string", "text", "columns", "file_open", "file_save", "folder_open",
     "password",
 })
+
+# Those of them that name a file or a folder: see `fill_path`.
+_PATHS = frozenset({"file_open", "file_save", "folder_open"})
 
 # Param types that can be *bound*: their whole value is one reference,
 # `${name}`, resolved and coerced to the type at dispatch. Cosmetic params
@@ -348,28 +356,96 @@ def substitute(text: str, values: dict[str, Any],
     makes when its Goto is missing: a dashboard that quietly reads a literal
     "${region}" as a filter value is worse than one that stops and says why.
     """
-    def replace(match: re.Match) -> str:
-        name = match.group(2)
-        if match.group(1):
-            if env is None or name not in env:
-                raise VariableError(f"no secret named {name!r} in the .env file")
-            return str(env[name])
-        if name not in values:
-            raise VariableError(f"no variable named {name!r}")
-        return str(values[name])
+    return PATTERN.sub(lambda match: _value_of(match, values, env), text)
 
-    return PATTERN.sub(replace, text)
+
+def _value_of(match: re.Match, values: dict[str, Any],
+              env: Optional[dict[str, str]]) -> str:
+    name = match.group(2)
+    if match.group(1):
+        if env is None or name not in env:
+            raise VariableError(f"no secret named {name!r} in the .env file")
+        return str(env[name])
+    if name not in values:
+        raise VariableError(f"no variable named {name!r}")
+    return str(values[name])
+
+
+def fill_path(text: str, values: dict[str, Any],
+              env: Optional[dict[str, str]], from_row: Collection[str] = (),
+              saves: bool = False, report: bool = False,
+              system: str = file_names.SYSTEM) -> str:
+    """`substitute`, for the name of a file or folder, to read or to write.
+
+    A value in it is part of a name, and gets a dash for each character that
+    no name can hold on this `system`. Slashes count as such in a variable of
+    `from_row`: there it is a cell of a table. Typed into a Variables step,
+    `2026/01` may well be meant. What stays as it is: a full path at the very
+    start, and all of an address.
+
+    A step that reads can be given `2026-*`, or a picture as text. One that
+    `saves` can't, and in a table `C:` or `https://acme.example` is a name to
+    it.
+
+    In the name of a `report`, a `{date}` in a cell is no placeholder, and
+    where a value ends the name it says so. The last name in it is not looked
+    at as a whole: `report_export` does so, once it has its ending.
+    """
+    done = ""
+    pieces = re.split(r"([\\/])", text)
+    for nth, piece in enumerate(pieces, 1):
+        name, at, fits, home = "", 0, True, False
+        for match in PATTERN.finditer(piece):
+            name += piece[at:match.start()]
+            value = _value_of(match, values, env)
+            cell = match.group(2) in from_row
+            before = done + name
+            to_name = cell and saves
+            if file_names.is_address(before if to_name else before + value) or (
+                    not before.strip() and file_names.is_full(value)
+                    and not (to_name and value[1:] == ":")):
+                fits = False
+            else:
+                value = file_names.from_value(value, cell, system,
+                                              not cell and not saves)
+                home = home or (cell and not before.strip()
+                                and value.lstrip().startswith("~"))
+            if cell and report:
+                value = value.replace("{", file_names.BRACE)
+            name += value
+            at = match.end()
+        name += piece[at:]
+        if at and fits:
+            last = (re.split(r"[\\/]", name)[-1]
+                    if report and nth == len(pieces) else "")
+            name = file_names.whole(name[:len(name) - len(last)], system)
+            why = file_names.too_long(name, system) if saves else ""
+            if why:
+                raise VariableError(why)
+            name += last
+            if home:        # a cell `~x` is a name, not the folder of user x
+                name = "./" + name
+        done += name
+    if report and at and not piece[at:].strip() and done.strip():
+        done += file_names.VALUE_ENDS
+    return done
 
 
 def substitute_params(node, values: dict[str, Any],
-                      env: Optional[dict[str, str]] = None) -> dict[str, Any]:
+                      env: Optional[dict[str, str]] = None,
+                      from_row: Collection[str] = ()) -> dict[str, Any]:
     """A node's params with every reference resolved. Non-text params, and
-    text params with no `${`, are passed through untouched."""
+    text params with no `${`, are passed through untouched. `from_row`: see
+    `fill_path`."""
     params = dict(node.params)
     for name, text in _param_texts(node):
         spec = node.spec.param(name)
         if spec is not None and spec.type in BINDABLE:
             params[name] = coerce_bound(spec, _bound_value(text, values, env))
+        elif spec is not None and spec.type in _PATHS:
+            params[name] = fill_path(text, values, env, from_row,
+                                     spec.type == "file_save",
+                                     bool(node.spec.reads_report))
         else:
             params[name] = substitute(text, values, env)
     return params

@@ -50,7 +50,7 @@ General turns it off.
 
 ## Open an example
 
-**File ▸ Open Example**, or the list on the start screen, has around twenty
+**File ▸ Open Example**, or the list on the start screen, has more than forty
 worked projects — filter and
 visualise, an aggregate dashboard, a scripted pipeline, join/group-by
 comparisons, an interactive slicer dashboard, and walkthroughs of
@@ -133,3 +133,4 @@ in: open one, click a node to see the data on it, press **F5** to re-run.
   total, if your files come from another system.
 - [[Dashboards and Reports]] once the flow works and you want to hand it to
   someone.
+- [[Scheduled Flows]] when it should run every morning without you.

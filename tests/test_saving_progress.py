@@ -15,7 +15,8 @@ from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QCheckBox, QFrame
 
 from flograph.core import Graph, NodeRegistry, container, serialization
-from flograph.engine import cache_persistence
+from flograph.core.graph import Page
+from flograph.engine import cache_persistence, report_export
 from flograph.engine.cache import OutputCache
 from flograph.ui import mainwindow as mod
 from flograph.ui.settings_dialog import SettingsDialog
@@ -260,6 +261,32 @@ class TestDiskFullOnSave:
         qtbot.waitUntil(lambda: window._cache_save_signals is None,
                         timeout=10000)
         assert seen["t"][0] == "Save failed"
+
+    @pytest.mark.parametrize("button, name, title", [
+        ("_export_report_html", "r.html", "Save failed"),
+        ("_export_report_pdf", "r.pdf", "Export failed")])
+    def test_a_report_open_elsewhere_stays_as_it_was(
+            self, window, monkeypatch, tmp_path, button, name, title):
+        def in_use(part, target, patience):
+            # the window stands still for as long as it waits
+            assert patience < 1
+            raise container.FileInUse(13, "Permission denied", str(target))
+        target, said = tmp_path / name, []
+        target.write_text("last week's")
+        window.graph.add_page(Page(id="r1", title="R", kind="report",
+                                   body="Hello"))
+        monkeypatch.setattr(report_export, "replace_file", in_use)
+        monkeypatch.setattr(window, "_save_path_for",
+                            lambda *a, **k: str(target))
+        monkeypatch.setattr(mod.QMessageBox, "warning",
+                            lambda _window, *words: said.append(words))
+        getattr(window, button)("r1")
+        [(heading, text)] = said
+        assert heading == title
+        assert str(target) in text
+        assert "If it is open in another program" in text
+        assert target.read_text() == "last week's"
+        assert not list(tmp_path.glob(".~*"))
 
 
 class TestWorkflowExport:

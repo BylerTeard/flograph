@@ -41,6 +41,7 @@ from flograph.core.usage import all_uses
 from flograph.engine.cache_persistence import can_be_compared
 from flograph.engine.check import SAVED_OVER, TOO_LATE, Finding, Report
 from flograph.engine.check_steps import OWN_CODE
+from flograph.launch import SAME_FLOGRAPH
 from flograph.processes import end_process_tree
 
 from . import theme, update_check
@@ -66,15 +67,6 @@ NO_MORE = "Nothing in the file changes with the update any more."
 
 # ------------------------------------------------------------------ the check
 
-#: Starts this flograph, whose folder comes first, and not another one that
-#: Python may have installed. The folder is taken off the path again: it can be
-#: site-packages, and what lies there must not come before Python's own modules.
-#: Those that flograph itself begins with are there before it.
-_RUN = ("import os, sys, typing; sys.path.insert(0, sys.argv.pop(1)); "
-        "import flograph; del sys.path[0]; from flograph.cli import main; "
-        "sys.exit(main())")
-
-
 class Child(QObject):
     """`flograph check --events` on one file, and what it prints."""
 
@@ -96,7 +88,8 @@ class Child(QObject):
         # run. Its input stays open. When that closes, because this window is
         # gone, however it went, the child ends as well.
         self._process.start(sys.executable, [
-            "-P", "-c", _RUN, str(Path(flograph.__file__).resolve().parent.parent),
+            "-P", "-c", SAME_FLOGRAPH,
+            str(Path(flograph.__file__).resolve().parent.parent),
             "check", "--events", *options, path])
 
     def _read(self) -> None:

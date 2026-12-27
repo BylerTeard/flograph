@@ -13,6 +13,7 @@ from flograph.core import Graph, NodeRegistry, compile_run
 from flograph.core.graph import Page, Tile
 from flograph.core.node import NodeStatus
 from flograph.core.script import CARD_KINDS
+from flograph.core.varlinks import substitute_params
 from flograph.engine.introspect import wiki_folder
 
 WIKI = "flograph.viz.markdown_wiki"
@@ -231,6 +232,12 @@ class TestWhereThePagesAre:
         assert source.label in why and "Press **Run**" in why
         cache.set(source.id, {"vars": {"base": "D:/guides"}}, 0.0)
         assert wiki_folder(graph, cache, wiki)[:2] == ("D:/guides/notes", "")
+        # by the rule for all paths, or the card shows another than the step
+        cache.set(source.id, {"vars": {"base": "D:/a\0b"}}, 0.0)
+        graph.set_param(wiki.id, "folder", "guides/${base}")
+        shown = wiki_folder(graph, cache, wiki).path
+        assert "\0" not in shown and shown == substitute_params(
+            wiki, {"base": "D:/a\0b"})["folder"]
 
         second = graph.add_node(registry.instantiate(VARIABLES))
         graph.set_param(second.id, "assignments", "base = E:/")

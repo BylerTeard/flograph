@@ -27,6 +27,7 @@ from PySide6.QtCore import (QBuffer, QByteArray, QIODevice, QObject, QSize,
 from PySide6.QtGui import QImageReader, QMovie, QTextDocument
 
 from flograph.core.report import IMAGE_TOKEN_URL
+from flograph.ui.report.fragments import fragments
 
 
 def image_positions(document: QTextDocument) -> dict[str, int]:
@@ -38,17 +39,13 @@ def image_positions(document: QTextDocument) -> dict[str, int]:
     found: dict[str, int] = {}
     block = document.begin()
     while block.isValid():
-        iterator = block.begin()
-        while not iterator.atEnd():
-            fragment = iterator.fragment()
-            if fragment.isValid():
-                fmt = fragment.charFormat()
-                if fmt.isImageFormat():
-                    name = fmt.toImageFormat().name()
-                    # first wins: the same picture embedded twice animates at
-                    # the first site, and the second stays on its poster frame
-                    found.setdefault(name, fragment.position())
-            iterator += 1
+        for fragment in fragments(block):
+            fmt = fragment.charFormat()
+            if fmt.isImageFormat():
+                name = fmt.toImageFormat().name()
+                # first wins: the same picture embedded twice animates at
+                # the first site, and the second stays on its poster frame
+                found.setdefault(name, fragment.position())
         block = block.next()
     return found
 

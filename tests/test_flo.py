@@ -715,6 +715,16 @@ def test_a_report_embeds_by_handle_and_reads_back(registry, stack):
                               "style": "none", "shows": ["n2", "n3"]}]
 
 
+def test_what_stands_in_columns_is_read_back_too(registry, stack):
+    _graph, box = _paged(registry, stack)
+    out = _call(box, "add_page", kind="report", title="Monthly", markdown=(
+        "```columns\n![[n2]]\n---\n![[Nope]]\n```\n\n![[n3]]"))
+    assert "no node" in out["warnings"][0]
+    read = _call(box, "get_page", page="p1")
+    assert [e.get("node") for e in read["embeds"]] == ["n2", None, "n3"]
+    assert _call(box, "describe_flow")["pages"][0]["shows"] == ["n2", "n3"]
+
+
 def test_a_report_from_nodes_alone(registry, stack):
     graph, box = _paged(registry, stack)
     _call(box, "add_page", kind="report", title="Quick", nodes=["n2", "n3"])

@@ -174,6 +174,16 @@ class PageSetupDialog(QDialog):
         self.first_page_check.toggled.connect(self._changed)
         layout.addWidget(self.first_page_check)
 
+        self.data_read_check = QCheckBox(
+            "Say at the end when the data was read")
+        self.data_read_check.setToolTip(
+            "One small line after the report, on paper and on the web page.\n"
+            "Leave it to say it yourself: {read} in a field above, or\n"
+            "![[flograph.data_read]] in the text, takes its place.")
+        self.data_read_check.setChecked(self._setup.data_read)
+        self.data_read_check.toggled.connect(self._changed)
+        layout.addWidget(self.data_read_check)
+
         row = QFormLayout()
         self.first_number_box = QSpinBox()
         self.first_number_box.setRange(0, 9999)
@@ -232,6 +242,7 @@ class PageSetupDialog(QDialog):
             for name, edit in self.band_edits.items():
                 setattr(setup, name, edit.text())
             setup.bands_on_first_page = self.first_page_check.isChecked()
+            setup.data_read = self.data_read_check.isChecked()
             setup.first_page_number = int(self.first_number_box.value())
         setup.normalize()
         return setup
@@ -251,6 +262,7 @@ class PageSetupDialog(QDialog):
         for name, edit in self.band_edits.items():
             edit.setText(getattr(defaults, name))
         self.first_page_check.setChecked(defaults.bands_on_first_page)
+        self.data_read_check.setChecked(defaults.data_read)
         self.first_number_box.setValue(int(defaults.first_page_number))
         self._changed()
 

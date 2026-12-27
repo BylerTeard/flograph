@@ -12,6 +12,7 @@ no separate Save step.
 from __future__ import annotations
 
 import platform
+from typing import Callable
 
 from PySide6.QtCore import QSize, Qt, qVersion
 from PySide6.QtGui import QKeySequence
@@ -90,6 +91,8 @@ class SettingsGrid(QTreeWidget):
         self.setFocusPolicy(Qt.NoFocus)   # the controls take focus, not rows
         #: (row, group title, searchable text) for every setting on the page
         self.settings: list[tuple] = []
+        #: whether a row is to be there at all just now, by its id
+        self._only_while: dict[int, Callable[[], bool]] = {}
         #: group titles in declaration order, for the nav tree
         self._group_order: list[str] = []
         self._current_group = ""
@@ -108,7 +111,8 @@ class SettingsGrid(QTreeWidget):
             self._group_order.append(title)
         self._current_group = title
 
-    def add(self, label: str, widget: QWidget, hint: str = "") -> QTreeWidgetItem:
+    def add(self, label: str, widget: QWidget, hint: str = "",
+            only_while: Callable[[], bool] | None = None) -> QTreeWidgetItem:
         item = QTreeWidgetItem([label, ""])
         tip = wrapped_tooltip(hint or label)
         item.setToolTip(0, tip)
@@ -127,13 +131,17 @@ class SettingsGrid(QTreeWidget):
         # settings and "colour strength" finds the pair under that heading
         self.settings.append((item, self._current_group,
                               f"{label} {hint} {self._current_group}".casefold()))
+        if only_while is not None:
+            self._only_while[id(item)] = only_while
         return item
 
     # ------------------------------------------------- scoping + searching
 
-    @staticmethod
-    def _hit(entry, group: "str | None", needle: str) -> bool:
-        _item, own_group, haystack = entry
+    def _hit(self, entry, group: "str | None", needle: str) -> bool:
+        item, own_group, haystack = entry
+        wanted = self._only_while.get(id(item))
+        if wanted is not None and not wanted():
+            return False
         if group is not None and own_group != group:
             return False
         return not needle or needle in haystack
@@ -259,6 +267,7 @@ class SettingsDialog(QDialog):
             "check_results_checkbox": window.settings.value(
                 CHECK_RESULTS, True, type=bool),
             "flo_enabled_checkbox": window.flo_enabled(),
+            "schedules_enabled_checkbox": window.schedules_enabled(),
             "gpu_viewport_checkbox": window.action_gpu_viewport.isChecked(),
             "lod_enabled_checkbox": window.lod_enabled,
             "snap_enabled_checkbox": window.snap_enabled,
@@ -367,6 +376,13 @@ class SettingsDialog(QDialog):
             if check is not None and target is not None:
                 target.setEnabled(check.isChecked())
 
+        # A command that was turned on or off has got or lost its row. The
+        # page stays the one somebody is on, whatever is in the search box.
+        first_hit, current = self._hide_misses(), self._nav.currentItem()
+        if current is not None and current.isHidden() and first_hit is not None:
+            self._nav.setCurrentItem(first_hit)
+        self._on_nav_changed(self._nav.currentItem(), None)
+
     # ------------------------------------------------------ nav + search
 
     def page_names(self) -> list:
@@ -424,6 +440,18 @@ class SettingsDialog(QDialog):
         The About page has no settings to match, so it is judged on its own
         name; searching is for finding a control, and it holds none.
         """
+        first_hit, current = self._hide_misses(), self._nav.currentItem()
+        if first_hit is not None and (
+                text.strip() or current is not None and current.isHidden()):
+            self._nav.setCurrentItem(first_hit)
+        # setCurrentItem is a no-op when it is already current, so the page
+        # is re-filtered explicitly — otherwise clearing the box would leave
+        # the last search's rows hidden
+        self._on_nav_changed(self._nav.currentItem(), None)
+
+    def _hide_misses(self) -> "QTreeWidgetItem | None":
+        """Hide what the search box doesn't find. The first page it does."""
+        text = self._search.text()
         needle = text.strip().casefold()
         first_hit = None
         for i in range(self._nav.topLevelItemCount()):
@@ -441,16 +469,7 @@ class SettingsDialog(QDialog):
             entry.setHidden(not hit)
             if hit and first_hit is None:
                 first_hit = entry
-        current = self._nav.currentItem()
-        if needle and first_hit is not None:
-            self._nav.setCurrentItem(first_hit)
-        elif current is not None and current.isHidden() \
-                and first_hit is not None:
-            self._nav.setCurrentItem(first_hit)
-        # setCurrentItem is a no-op when it is already current, so the page
-        # is re-filtered explicitly — otherwise clearing the box would leave
-        # the last search's rows hidden
-        self._on_nav_changed(self._nav.currentItem(), None)
+        return first_hit
 
     def _add_page(self, name: str, page: QWidget) -> None:
         entry = QTreeWidgetItem([name])
@@ -668,6 +687,21 @@ class SettingsDialog(QDialog):
                  "a time, as flograph always did. A node whose code is not "
                  "safe beside others can opt out on its own: right-click it "
                  "and choose Run on its own.")
+
+        rows.add_group("Schedules")
+
+        schedules_check = QCheckBox("Let flows run by themselves")
+        schedules_check.setObjectName("schedules_enabled_checkbox")
+        schedules_check.setChecked(window.schedules_enabled())
+        schedules_check.toggled.connect(window.set_schedules_enabled)
+        rows.add("Scheduled flows", schedules_check,
+                 "Off by default. On, there is a Run ▸ Schedule window, and a "
+                 "Schedule button on report pages, to have a flow run at set "
+                 "times with flograph closed. On Windows each schedule is a "
+                 "task in Windows Task Scheduler, which a work computer may "
+                 "not allow. Elsewhere it is a line for cron. While this is "
+                 "off, flograph makes no task and shows nothing of schedules. "
+                 "Reports can be saved by a run either way.")
 
         rows.add_group("Saving")
 
@@ -1191,7 +1225,8 @@ class SettingsDialog(QDialog):
                 rows.add(entry.label, self._shortcut_row(registry, entry, note),
                          f"Keyboard shortcut for {entry.label}. Click the "
                          f"field and press the keys you want. Clear it to "
-                         f"leave the command available from the menu only.")
+                         f"leave the command available from the menu only.",
+                         only_while=entry.is_there)
 
         rows.add_group("All shortcuts")
         reset_all = QPushButton("Restore defaults")

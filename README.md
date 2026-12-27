@@ -79,6 +79,7 @@ python main.py project.flograph         # open a project from a checkout
 ```bash
 flograph run project.flograph                       # run it to completion, no GUI
 flograph run project.flograph --var region=North    # override a Variables declaration
+flograph run project.flograph --unattended          # keep a log, note late reports
 python -m flograph run project.flograph             # equivalent
 ```
 
@@ -88,7 +89,13 @@ can't open), so a scheduler (cron, a Dataiku recipe, CI) can treat a canvas
 project as a batch job. `--var name=value` rewrites what the project's
 Variables node declares, so one flow runs per region or per date with nothing
 edited in between; repeat the flag per variable, and a name the flow does not
-declare is refused rather than ignored.
+declare is refused rather than ignored. Report pages are saved as well, as HTML
+or PDF, with nothing on the screen.
+
+The app can also have Windows run a flow every morning, or once a month, and
+say when a run went wrong. This is off by default. **Settings ▸ General ▸
+Schedules** turns it on, and **Run ▸ Schedule…** sets it up. On Linux and macOS
+it gives the line for cron.
 
 `flograph check project.flograph` shows what an update changes in the results
 saved in a flow: which figures, from what to what, and which corrected step
@@ -110,7 +117,7 @@ one-file bundle's own `.py` if that's how you started, otherwise
 `-m flograph`. If a project is open it can be baked into the shortcut, so
 double-clicking opens flograph with that flow loaded.
 
-**File > Open Example** ships twenty-one worked projects — filter-and-visualise, an
+**File > Open Example** ships more than forty worked projects — filter-and-visualise, an
 aggregate dashboard, a custom-script chart, join/group-by comparison, an
 interactive slicer dashboard, a scripted pipeline in a frame, a retail ops
 command centre, two geo/folium maps, an SVG retrofit workbench that diffs
@@ -122,8 +129,8 @@ and walkthroughs of order edges, flow variables, report pages, the Gantt
 node, which draws one project plan four times, adding a single feature per
 stage, and running a second flow while one is already running, which joins
 the first on the pool, and a WinDirStat-style storage treemap that lists a
-folder, splits the paths and charts every file sized by bytes. They're the
-fastest way in.
+folder, splits the paths and charts every file sized by bytes. Two more save
+one PDF for each customer in a table. They're the fastest way in.
 
 ## Documentation
 

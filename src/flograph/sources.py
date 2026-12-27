@@ -28,6 +28,10 @@ the step read dates like 03/04/2026 the way round the flow has them
 (`core.dates`). It is held against `Graph.date_order` (`other_order`), and as
 far as the disk goes it never changes.
 
+A folder, or a pattern, has a `"newest"` as well: when the newest file in it
+was saved, in nanoseconds, which a digest can't say. A record from before
+that has none. It is there to be told (`saved_at`), and never compared.
+
 A signature of `[]` says the step looked and there was nothing there. A copy
 of flograph from before that existed reads it as a file that has gone, which
 costs it a line in the log and nothing else.
@@ -44,6 +48,7 @@ import fnmatch
 import functools
 import glob
 import hashlib
+import math
 import os
 import re
 import stat
@@ -150,6 +155,17 @@ def may_go_by_date(node) -> bool:
     return dated.may_go_by(node.type_id)
 
 
+def runs_every_time(node) -> bool:
+    """Whether this node is to run on every Run, changed or not: its script
+    says so, or it offers an "always run" tick box and that is ticked (Run
+    Flow's "Always run child")."""
+    if node.spec.always_run:
+        return True
+    box = node.spec.param("always_run")
+    return (box is not None and box.type == "bool"
+            and bool(node.params.get("always_run")))
+
+
 def writes_files(spec) -> bool:
     return (any(p.type == "file_save" for p in spec.params)
             or spec.type_id in _WRITES_TO)
@@ -161,7 +177,7 @@ _DATASETS = ("flograph.io.read_parquet", "flograph.io.read_file")
 _FILE_CONTROL = "flograph.input.file_pick"
 
 
-def _own_code(node) -> bool:
+def own_code(node) -> bool:
     """Whether this step runs code that did not come with flograph."""
     return (not node.type_id.startswith("flograph.")
             or node.code_override is not None)
@@ -184,7 +200,7 @@ def may_write(node, params: Mapping[str, Any]) -> bool:
     somebody's own code and the code looks as if it does.
     """
     return (writes_files(node.spec) or node.type_id == _SHELL_COMMAND
-            or (_own_code(node) and _writes(node.source)))
+            or (own_code(node) and _writes(node.source)))
 
 
 def _is_url(text: str) -> bool:
@@ -257,9 +273,9 @@ def _folder_read(node, kind: str, path: str,
     if any(name in params for name in _RECURSE_PARAMS):
         recurse = _option(params, _RECURSE_PARAMS)
     else:
-        recurse = _own_code(node) and _into_subfolders(node.source)
+        recurse = own_code(node) and _into_subfolders(node.source)
     pattern = str(params.get("pattern") or "")
-    if _own_code(node) and not _PLAIN_GLOB.fullmatch(pattern):
+    if own_code(node) and not _PLAIN_GLOB.fullmatch(pattern):
         pattern = ""            # a regular expression, say, or a list: then
                                 # any file counts, rather than none
     return {"kind": kind, "path": path, "recurse": recurse,
@@ -330,7 +346,7 @@ def reading_for(node, params: Mapping[str, Any], inputs: Mapping[str, Any],
                                  == _WRITES_TO.get(node.type_id))
                if _is_path(path)]
     anything = (node.type_id == _SHELL_COMMAND
-                or (_own_code(node) and _writes(node.source)))
+                or (own_code(node) and _writes(node.source)))
     kept = []
     above = list(above)
     if above:
@@ -338,14 +354,14 @@ def reading_for(node, params: Mapping[str, Any], inputs: Mapping[str, Any],
                  for value in (*params.values(), *inputs.values())
                  if isinstance(value, str) and len(value) < 100_000
                  ] if anything else []
-        code = _folded(node.source) if _own_code(node) else ""
+        code = _folded(node.source) if own_code(node) else ""
         kept = [(node_id, read) for node_id, read in above
                 if any(overlaps(read, path) for path in written)
                 or (anything and _names(read, code, words))]
     reads = ([] if node.type_id in _IN_TEXT
              else planned(node, params, inputs))
     return Reading(reads, writer=anything,
-                   trusted=not _own_code(node), written=written,
+                   trusted=not own_code(node), written=written,
                    searches="folders.discover(" in node.source, above=kept,
                    by_date=may_go_by_date(node), order=order,
                    goes_by=functools.partial(dated.parts, node.type_id,
@@ -354,13 +370,15 @@ def reading_for(node, params: Mapping[str, Any], inputs: Mapping[str, Any],
 
 # ----------------------------------------------------------- looking at disk
 
-def _digest(rows: Iterable[tuple[str, int, int]]) -> list:
-    """`[how many, a hash of their names, sizes and times]`."""
-    total, sha = 0, hashlib.sha1()
+def _digest(rows: Iterable[tuple[str, int, int]]) -> tuple[list, int]:
+    """`([how many, a hash of their names, sizes and times], the time of the
+    newest)`."""
+    total, newest, sha = 0, 0, hashlib.sha1()
     for name, size, mtime_ns in sorted(rows):
         total += 1
+        newest = max(newest, mtime_ns)
         sha.update(f"{name}\0{size}\0{mtime_ns}\0".encode("utf-8", "replace"))
-    return [total, sha.hexdigest()]
+    return [total, sha.hexdigest()], newest
 
 
 #: Up to this many files in a folder are each asked for their size and time.
@@ -425,7 +443,7 @@ def _sign_file(path: str, info: os.stat_result) -> list:
     return sig + [log.st_size, log.st_mtime_ns] if log.st_size else sig
 
 
-def _sign_matches(read: Mapping[str, Any]) -> Optional[list]:
+def _sign_matches(read: Mapping[str, Any]) -> tuple[Optional[list], int]:
     rows = []
     for path in glob.iglob(read["path"], recursive=True):
         try:
@@ -435,11 +453,11 @@ def _sign_matches(read: Mapping[str, Any]) -> Optional[list]:
         if not stat.S_ISDIR(info.st_mode):
             rows.append((path, info.st_size, info.st_mtime_ns))
     if not rows:
-        return None
+        return None, 0
     if read["kind"] == GLOB:
         return _digest(rows)
     path, size, mtime_ns = max(rows, key=lambda row: row[2])
-    return [size, mtime_ns, path]
+    return [size, mtime_ns, path], 0
 
 
 def _tick(what: str) -> list:
@@ -447,7 +465,20 @@ def _tick(what: str) -> list:
 
 
 def sign(read: Mapping[str, Any]) -> Optional[list]:
-    """What this read looks like on disk now, or None if it is not there.
+    """What this read looks like on disk now, or None if it is not there."""
+    return _look_at(read)[0]
+
+
+def _signed(read: Mapping[str, Any]) -> dict:
+    """This read as a record keeps it."""
+    sig, newest = _look_at(read)
+    return {**read, "sig": sig or list(_NOT_THERE),
+            **({"newest": newest} if newest else {})}
+
+
+def _look_at(read: Mapping[str, Any]) -> tuple[Optional[list], int]:
+    """`(its signature, None if it is not there; when the newest of several
+    files was saved, 0 for a single one)`.
 
     A `found` read with nothing left to find is "not there" as well: the
     steps that search that way refuse an empty folder, so there is no newer
@@ -455,22 +486,51 @@ def sign(read: Mapping[str, Any]) -> Optional[list]:
     """
     path = read["path"]
     if read["kind"] == CLOCK:
-        return _tick(path)
+        return _tick(path), 0
     try:
         if read["kind"] == FOUND:
             from .folders import search
             files = search(path, **read["args"])
-            return _digest(_found_rows(path, files)) if files else None
+            return _digest(_found_rows(path, files)) if files else (None, 0)
         if read["kind"] in (GLOB, NEWEST):
             return _sign_matches(read)
         if read["kind"] == FILE:
             info = os.stat(path)
             if not stat.S_ISDIR(info.st_mode):
-                return _sign_file(path, info)
+                return _sign_file(path, info), 0
         return _digest(_scan(path, bool(read.get("recurse")),
                              read.get("pattern") or ""))
     except (OSError, ValueError):
-        return None
+        return None, 0
+
+
+def saved_at(record: Optional[Mapping[str, Any]]) -> list[Optional[float]]:
+    """When the files in a record had been saved, as clock times: one for
+    each read that found something, None where the record doesn't say. Not
+    the project a Run Flow runs, which is no data, nor a folder a File control
+    names: what is in it may just as well be written there by this flow."""
+    times: list[Optional[float]] = []
+    for read in files(record):
+        sig = read["sig"]
+        if (not sig or read.get("picked")
+                or read["path"].lower().endswith((".flograph", ".flowf"))):
+            continue
+        if read["kind"] == NEWEST:
+            newest = sig[1]
+        elif read["kind"] == FILE and not _is_listing(read):
+            newest = max(sig[1::2], default=0)
+        elif sig[0]:
+            newest = read.get("newest")
+        else:
+            continue            # an empty folder
+        times.append(newest / 1e9 if newest and isinstance(newest, int) else None)
+    return times
+
+
+def question(read: Mapping[str, Any]) -> str:
+    """What this read asks of the disk, without what it was told."""
+    return repr(sorted((k, v) for k, v in read.items()
+                       if k not in ("sig", "newest")))
 
 
 def state(read: Mapping[str, Any], memo: "Optional[dict]" = None) -> str:
@@ -481,7 +541,7 @@ def state(read: Mapping[str, Any], memo: "Optional[dict]" = None) -> str:
     """
     if read["kind"] == ORDER:
         return SAME
-    key = repr(sorted((k, v) for k, v in read.items() if k != "sig"))
+    key = question(read)
     if memo is not None and key in memo:
         now = memo[key]
     else:
@@ -526,6 +586,13 @@ def only_the_date(record: Mapping[str, Any],
                    for read in record.get("reads", ()))
 
 
+def in_part(record: Optional[Mapping[str, Any]]) -> bool:
+    """Whether the step did only part of its work, and is to be run again for
+    the rest (`clock.AGAIN`)."""
+    return any(read["kind"] == CLOCK and read["path"] == clock.AGAIN
+               for read in (record or {}).get("reads", ()))
+
+
 def outside(record: Optional[Mapping[str, Any]]) -> list[dict]:
     """Of a record, what can have changed without the flow having: the
     files, and the clock."""
@@ -560,6 +627,13 @@ def with_order(record: Optional[Mapping[str, Any]], order: str,
     went_by = [{"kind": ORDER, "path": "dates", "sig": [order]}]
     return {"when": when, **(record or {}),
             "reads": outside(record) + went_by * bool(order)}
+
+
+def read_when(record: Optional[Mapping[str, Any]]) -> float:
+    """When a record says its step read, `inf` if it doesn't: a record comes
+    out of a file, and `is_record` only asks what it can't do without."""
+    when = (record or {}).get("when")
+    return when if isinstance(when, (int, float)) and when > 0 else math.inf
 
 
 def is_record(value: Any) -> bool:
@@ -680,6 +754,11 @@ class Reading:
         self.looked = False
         #: And what it found: this is not what is on disk now.
         self.moved_on = False
+        #: Files it made whose names its settings don't say, for whom each
+        #: report among them is, and who got none: see `has_made`.
+        self.made: list[str] = []
+        self.reports_for: dict[str, str] = {}
+        self.no_report_for: list[str] = []
         #: What to call once everything below the step has finished as well.
         self.confirmations: list[Callable[[], None]] = []
         #: `[(node_id, old read, new sig)]`, None for one to forget: see
@@ -689,7 +768,8 @@ class Reading:
     def __enter__(self) -> "Reading":
         self._when = time.time()
         self._ticks = {what: _tick(what) for what in (
-            clock.DAY, clock.MINUTE, clock.WEEK, clock.MONTH, clock.YEAR)}
+            clock.DAY, clock.MINUTE, clock.WEEK, clock.MONTH, clock.YEAR,
+            clock.AGAIN)}
         self._clock.update(self._goes_by())
         clock.listen(self._clock)
         dates.listen(self.order, self.went_by)
@@ -708,11 +788,18 @@ class Reading:
         self.looked = True      # before look_again is read: see the engine
         if self.look_again:
             # Midnight counts. A minute doesn't, or a step that takes longer
-            # than one would be run twice.
+            # than one would be run twice. What is to be done again is, by
+            # the next Run.
             self.moved_on = any(
                 state(read) == CHANGED for read in self._reads + self._noted
             ) or any(_tick(what) != self._ticks[what]
-                     for what in self._clock if what != clock.MINUTE)
+                     for what in self._clock
+                     if what not in (clock.MINUTE, clock.AGAIN))
+
+    @property
+    def written(self) -> list[str]:
+        """The files the step's settings name to write to."""
+        return list(self._written)
 
     @property
     def read_something(self) -> bool:
@@ -742,7 +829,7 @@ class Reading:
             if (read["kind"] == FOLDER and self._searches
                     and os.path.isdir(read["path"])):
                 continue        # `discover` will note exactly what it found
-            read["sig"] = sign(read) or list(_NOT_THERE)
+            read = _signed(read)
             if read not in signed:
                 signed.append(read)
         return signed
@@ -820,10 +907,12 @@ def note_found(folder: str, args: dict, files: list[str]) -> None:
     if reading is None:
         return
     root = os.path.abspath(folder)
-    reading._noted.append({
-        "kind": FOUND, "path": root, "args": args,
-        "sig": (_digest(_found_rows(root, map(os.path.abspath, files)))
-                if files else list(_NOT_THERE))})
+    noted = {"kind": FOUND, "path": root, "args": args,
+             "sig": list(_NOT_THERE)}
+    if files:
+        noted["sig"], noted["newest"] = _digest(
+            _found_rows(root, map(os.path.abspath, files)))
+    reading._noted.append(noted)
 
 
 def look(paths: "str | Iterable[str]", *, newest: bool = False) -> dict:
@@ -843,21 +932,22 @@ def look(paths: "str | Iterable[str]", *, newest: bool = False) -> dict:
         read = {"kind": FILE, "path": path}
         if glob.has_magic(path) and not os.path.isfile(path):
             read["kind"] = NEWEST if newest else GLOB
-        read["sig"] = sign(read) or list(_NOT_THERE)
-        reads.append(read)
+        reads.append(_signed(read))
     return {"when": time.time(), "reads": reads}
 
 
 def note_reads(record: Any) -> None:
     """Add reads that the step's settings can't say: `look` makes a record of
     them, and Run Flow's child process hands back one of what the child flow
-    read, so a file behind a child flow counts too. If there is an order in it
-    the child has none of its own, and read its dates in the order of this
-    flow. Anything that is not a usable record is ignored."""
+    read, so a file behind a child flow counts too, and so does how long ago
+    the child read it. If there is an order in it the child has none of its
+    own, and read its dates in the order of this flow. Anything that is not a
+    usable record is ignored."""
     reading = getattr(_here, "reading", None)
     if reading is not None and is_record(record):
         noted = outside(record)
         reading._noted.extend(noted)
+        reading._when = min(reading._when, read_when(record))
         if len(noted) < len(record["reads"]):
             reading.went_by.add(reading.order)
 
@@ -891,6 +981,19 @@ class _OrElse:
                 confirm([("", self._otherwise)], lambda *_said: None)
             except RuntimeError:
                 pass        # the program is closing: no more threads
+
+
+def has_made(paths: Iterable[str], reports_for: Mapping[str, str],
+             no_report_for: Iterable[str]) -> None:
+    """For the record of the run: files a step made that neither its settings
+    nor a `path` it hands on would name, as those of a Run Flow are. Those that
+    are reports with the customer, or whatever else its rows are of, and the
+    customers it should have made one for and did not."""
+    reading = getattr(_here, "reading", None)
+    if reading is not None:
+        reading.made.extend(paths)
+        reading.reports_for.update(reports_for)
+        reading.no_report_for.extend(no_report_for)
 
 
 def when_finished(confirm: Callable[[], None],

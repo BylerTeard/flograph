@@ -402,6 +402,23 @@ colour scales, data bars, highlighted rows, icon sets, number formats and
 hidden columns, re-grounded for white paper. The table stays real text, so
 it can be selected in the PDF and can break across a page.
 
+On paper a number, a date or a short code stays on one line, and words are not
+cut. A long e-mail or web address that has no room goes on after a mark in it,
+such as `@` or `/`. A word without such a mark is cut only where a whole line has
+no room for it. Big numbers side by side get smaller together.
+When a table is too wide for the page, its text wraps first,
+then its letters get smaller, down to 7 pt. If that isn't enough, the table is
+set in parts, one under the other, with the first column in each. A table with
+merged cells or group rows can't be cut like that, so its letters get smaller
+still. Fewer columns, larger paper or a page on its side (**Page Setup…**) avoid
+all that. The page's list of problems and the log of **Save Report** name a table
+that is in parts or in very small letters. Below 5 pt nobody can read it, and an
+amber triangle on the step says so. A column of dates in which no row has a time
+of day shows the dates only.
+
+A **Show Plot** is drawn at the shape its card has by its **Width**, **Height**
+and **Scale**. `![[Chart|ratio=16:9]]` gives it another.
+
 A **web view** — a Show Web View node, or any card that renders HTML —
 arrives as a picture of the card, taken by the same browser the card draws
 in, at the size the card is set to. The design comes with it: layout, CSS,
@@ -443,9 +460,11 @@ so on a machine without internet those would simply not be there.
 
 Everything wrong with the page — these, and what the preview finds, such as
 a chart that hasn't run or is out of date — is one row under the editor: a
-dot (red if anything is an error), how many, and the first of them. Click it
-for the whole list, and click a problem to go to its line. With nothing
-wrong, the row isn't there. The starter themes and the examples are held to
+dot (red if anything is an error, amber for a warning, blue for a
+suggestion), how many, and the first of them. Click it for the whole list, and
+click a problem to go to its line. A suggestion, such as a table too wide for
+its paper, means that nothing is missing or wrong, and never keeps a report
+from being saved. With nothing to say, the row isn't there. The starter themes and the examples are held to
 linting clean, so a mark is worth reading.
 
 ### Web report preview
@@ -456,7 +475,8 @@ The report toolbar's **Preview** selector has two targets:
   where a new report page opens. It uses the same HTML path as the saved
   HTML file, so browser CSS is applied as it will be outside flograph. It
   fills the width of the window, as the saved HTML does in a browser;
-  printed from a browser, it goes back onto the page's paper and margins.
+  printed from a browser, it goes back onto the page's paper and margins, and
+  a table that is wider than the paper is printed smaller, with all its columns.
   **Web Layout ▾** on its toolbar sets a narrower reading column, a sidebar
   and a top bar — see *Web layout* below.
 * **Pages** shows the PDF-faithful paginated document: the right view for
@@ -519,8 +539,8 @@ A live chart's toolbar (it appears when you point at the chart) has a
 **full screen** button at its right-hand end: the chart is redrawn to fill
 the screen — or the preview, inside flograph — and **Esc** puts it back.
 
-Live is opt-in, one embed at a time, so a report nobody has touched saves
-the same HTML it always did. The page is one file with **nothing to fetch**
+Live is opt-in, one embed at a time: without it a chart is a picture and a
+table is a plain one. The page is one file with **nothing to fetch**
 — no CDN, no web fonts, no folder beside it — so it opens the same on a
 machine with no internet: the chart library is the one that ships with
 plotly, written into the file once, and only when a chart on the page is
@@ -665,8 +685,8 @@ report, and is saved with it (each choice is one undo step):
   of a paged site is a step the browser's **Back** button undoes.
 
 Printed from the browser, everything prints: every tab, every page, every
-section open, and no bars. A page with no blocks and the default layout
-saves exactly the HTML it always did.
+section open, and no bars. Midnight, Terminal and Aurora, which are dark on
+the screen, print as dark words on white paper, their tables too.
 
 #### Title, heading and icon — and front matter
 
@@ -768,12 +788,13 @@ something about the app rather than a node — `![[flograph.status]]` is a
 coloured pill saying whether the flow is **up to date**, **out of date**,
 **running** or has **failed**, with when it last ran and how long that
 took. It redraws as a run starts and ends. The rest are words, so they sit
-in a sentence: `Data as of ![[flograph.last_run]] on ![[flograph.date]].`
+in a sentence: `Figures from ![[flograph.data_read]].`
 
 | Embed | Shows |
 | --- | --- |
 | `flograph.status` | the flow's state, the last run and how long it took |
 | `flograph.date`, `flograph.time` | today's date, and the time the page was drawn |
+| `flograph.data_read` | when the data on the page was read; it takes the place of the line at the end |
 | `flograph.last_run`, `flograph.run_time`, `flograph.run_result` | when the last run finished, how long it took, and OK, failed or stopped |
 | `flograph.nodes`, `flograph.out_of_date`, `flograph.failed` | how many nodes, how many waiting to run, how many failed |
 | `flograph.file`, `flograph.file_size`, `flograph.saved` | the project file, its size, and when it was saved |
@@ -782,7 +803,29 @@ in a sentence: `Data as of ![[flograph.last_run]] on ![[flograph.date]].`
 Type `![[flo` and the autocomplete lists them all. They print in the PDF
 and the HTML too — the date a report went out is worth printing — so put
 `apponly::` in front of one that is only for you:
-`apponly:: ![[flograph.status]]`.
+`apponly:: ![[flograph.status]]`. In a report that a **Save Report** node
+saves, they say how that run has gone up to there: steps still to come don't
+count as out of date.
+
+**When the data was read.** A report ends with a small line such as *Data read
+on 26 December 2026 at 07:02.* It covers everything the page shows. If some of
+it was read on another day, the line gives both times. If the newest file was
+saved on an earlier day than it was read, the line says that as well, so that
+you can see when a file has stopped coming. A frozen table shows when its rows
+were read, not when the flow last ran. What you typed in yourself, and
+pictures, don't count, and a page that shows nothing that was read has no line.
+
+A database or a web address leaves no file to go by, so its time is when the
+step got its answer. A step with code of your own and nothing wired in counts
+as having read something when it ran. With something wired in it doesn't count,
+even if its code opens a file. For the date of such a file, read it in a step of
+its own.
+
+To leave the line out, untick **Say at the end when the data was read** under
+**Header & Footer** in **Page Setup…**. To say it in your own words, put
+`![[flograph.data_read]]` in the text, or `{read}` in a header, a footer or the
+cover: the line then goes. The web page has no header, footer or cover, so with
+`{read}` it keeps the line.
 
 **A report remembers how you were reading it.** Ctrl+wheel zooms the paper,
 and the **▦** button lays the sheets left to right so several sit side by
@@ -803,14 +846,18 @@ width, Web to 100%. The Web zoom is not saved with the page.
 
 **Save HTML…** and **Export PDF…** save a report when you click them. To save
 one every time the flow runs, add a **Save Report** node (IO) and choose the
-page in its **Report** setting. It runs after every node the page embeds, and
-after what a Report card on the page shows, so the charts in the file are up to
-date with this run. It runs again whenever one of them changes, or the page's
-text does.
+page in its **Report** setting. It runs after every node the page embeds, those
+in a `columns` block too, and after what a Report card on the page shows, so the
+charts in the file are up to date with this run. It runs again whenever one of
+them changes, or the page's text does.
+
+The flow can also run and save the report by itself, every morning say. That is
+off until you turn it on: see [[Scheduled Flows]].
 
 **If the report has errors** decides what happens when something on the
-page is wrong: a chart that failed, one left over from an earlier run, or an
-embed that names no node. **Don't save** (the default) writes no file: the
+page is wrong: a chart that failed or could not be drawn, one left over from an
+earlier run, an embed that names no node, or a table, or charts side by side,
+that the edge of the paper would cut off. **Don't save** (the default) writes no file: the
 node fails and says what was wrong, or is left waiting below a chart that
 failed. **Save anyway** writes the file with each gap and each out-of-date
 figure marked, and lists them in the node's log. It still saves when a chart
@@ -825,13 +872,26 @@ a node that sends or uploads the file. Tick **Output the HTML** and the `html`
 output carries the web version as well, for either format. With that ticked,
 **Save to** can be left empty and nothing is written to disk.
 
-Reports are drawn by the window, so a headless run cannot save one. The node
-fails there and says why.
+What a file name can't hold becomes a dash, such as the colon in *Beta: West* on
+Windows. A `/` in a variable stays and makes a folder: `reports/${customer}` with
+*Fjord A/S* gives `S.pdf` in a folder `Fjord A`. In a table wired into Run Flow it
+becomes a dash. An ending that you type is kept: `index.php` is saved as that.
+Without one, or where a `${name}` or `{page}` ends the name, the format's own is
+added, so *St. Mary* gives `St. Mary.pdf`. The node's log says which name it
+used. To save one report for each customer in a list, see
+[[Running Headless#One run for each row|One run for each row]].
+
+The old file stays whole until the new one is finished. If it is open in another
+program that doesn't let go of it, the node says so and leaves it as it is. Where
+the folder takes no new file, the report is written straight into the old one,
+and the log says so.
+
+`flograph run` saves the same report without a window. See [[Running Headless]].
 
 To keep the page's Markdown rather than the drawn page, use **Save Report
 Markdown** (IO). It writes the text in the page's Markdown tab, exactly as
-written, to the file in **Save to** (`.md` is added when the name has no
-extension; `.txt` or any other is kept). Embeds stay as `![[…]]`, so a chart
+written, to the file in **Save to** (`.md` is added unless you type another
+ending, such as `.txt`). Embeds stay as `![[…]]`, so a chart
 that fails does not stop it. It takes the same `{page}`/`{date}` names and
 **If the file exists** choices, saves again whenever the page's text changes,
 and hands on `path` and `markdown`.

@@ -233,9 +233,8 @@ def _embed_at(match: re.Match) -> Embed:
 #: you explain the syntax to whoever reads it, and resolving it there put
 #: the *table's HTML* on the page as literal code.
 #:
-#: A ```columns block is not code and is not protected — it is consumed by
-#: `replace_columns` before this runs, so anything still fenced by then is
-#: a real code block.
+#: A ```columns block is not code and is not protected, only what is code
+#: inside one of its columns — see `_protected_spans`.
 _PROTECTED_RE = re.compile(
     r"^(?P<fence>```|~~~).*?^(?P=fence)[ \t]*$"   # fenced block
     r"|`+[^`\n]+`+"                               # inline code span
@@ -244,7 +243,18 @@ _PROTECTED_RE = re.compile(
 
 
 def _protected_spans(text: str) -> list:
-    return [match.span() for match in _PROTECTED_RE.finditer(text or "")]
+    """Where the code is. The two lines that make a columns block are blanked
+    first, at the same length, so that it isn't taken for code."""
+    def blank(piece: str) -> str:
+        return re.sub(r"[^\n]", " ", piece)
+
+    def opened(block: re.Match) -> str:
+        text, at = block.group(0), block.start()
+        start, end = block.start(2) - at, block.end(2) - at
+        return blank(text[:start]) + text[start:end] + blank(text[end:])
+
+    return [match.span() for match in _PROTECTED_RE.finditer(
+        COLUMNS_RE.sub(opened, text or ""))]
 
 
 def _is_protected(spans, position: int) -> bool:
@@ -450,8 +460,10 @@ def frame_to_markdown(frame, max_rows: int = 30) -> str:
     if not columns:
         return "> *(no columns)*"
 
+    from flograph.core.table_html import without_midnights
     total = len(frame)
     shown = frame.head(max_rows) if total > max_rows else frame
+    shown = without_midnights(frame, shown)
     lines = ["| " + " | ".join(_cell(c) for c in columns) + " |",
              "| " + " | ".join("---" for _ in columns) + " |"]
     for record in shown.itertuples(index=False, name=None):

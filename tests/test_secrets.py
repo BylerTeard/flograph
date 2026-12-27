@@ -10,6 +10,7 @@ import string
 import subprocess
 import sys
 import time
+from urllib.parse import quote, quote_plus, urlencode
 
 import numpy as np
 import pytest
@@ -403,7 +404,96 @@ class TestWatch:
             assert not watch.found
 
 
+class TestOfARun:
+    """What is hidden in all that a run says."""
+
+    def test_a_variable_that_is_called_one(self, registry):
+        """No password box takes it, so nothing but its name tells."""
+        graph = Graph()
+        names = graph.add_node(registry.instantiate("flograph.util.variables"))
+        graph.set_param(names.id, "assignments",
+                        "db_password = FAKE-Kettle-73q\nregion = North24x")
+        assert secrets.of_a_run(graph) == {"FAKE-Kettle-73q"}
+        assert secrets.of_a_run(graph, {
+            "db_password": "FAKE-Horse-41z", "region": "South24x"}) == {
+                "FAKE-Horse-41z"}
+
+    def test_with_those_of_the_environment_and_of_the_boxes(self, registry):
+        graph = Graph()
+        web = graph.add_node(registry.instantiate(HTTP))
+        graph.set_param(web.id, "auth_pass", "FAKEtyped1")
+        graph.set_env({"API_KEY": "FAKEvalue1"}, file_keys={})
+        assert secrets.of_a_run(graph, {
+            "region": "North", "say": "Bearer FAKE1abcdefgh",
+            "login": "invoices"}) == {
+                "FAKEtyped1", "FAKEvalue1", "FAKE1abcdefgh"}
+
+    @pytest.mark.parametrize("setting, text", [
+        ("auth_pass", "${login}"), ("url", "https://x.test/a?api_key=${login}")])
+    def test_a_variable_that_goes_where_one_does(self, registry, setting, text):
+        """Its name says nothing, and nor does the value."""
+        graph = Graph()
+        web = graph.add_node(registry.instantiate(HTTP))
+        graph.set_param(web.id, setting, text)
+        given = {"login": "FAKE-Horse-41z", "region": "North24x"}
+        assert secrets.of_a_run(graph, given) == {"FAKE-Horse-41z"}
+        # an ordinary word is not looked for, and in the box it is one
+        for value, shown in [("invoices", False), ("", True), (" ", True),
+                             ("${env:DB_PASS}", True)]:
+            assert secrets.for_a_box(graph, {"login": value, "region": "x"}) \
+                == (set() if shown or setting == "url" else {"login"})
+
+    @pytest.mark.parametrize("text, inside", [
+        ("Driver={SQL Server};Server=db.test;UID=sa;PWD=FAKE-Horse-41z;x=1",
+         {"FAKE-Horse-41z"}),
+        ("Server=db.test;UID=sa;PWD={FAKE-Horse;41z};",
+         {"{FAKE-Horse;41z}", "FAKE-Horse;41z"}),
+        ("host=db.test user=sa password=invoices", set())])
+    def test_the_password_in_a_connection_string(self, registry, text, inside):
+        """Whoever connects may say it on its own."""
+        assert secrets.of_a_run(Graph(), {"shop": text}) == inside
+        typed = Graph()
+        names = typed.add_node(registry.instantiate("flograph.util.variables"))
+        typed.set_param(names.id, "assignments", f"shop = {text}")
+        assert secrets.of_a_run(typed) == inside
+        typed = Graph()
+        web = typed.add_node(registry.instantiate(HTTP))
+        typed.set_param(web.id, "url", text)
+        assert secrets.of_a_run(typed) == inside
+
+
 # -- secrets in text --------------------------------------------------------------------
+
+@pytest.mark.parametrize("line, blank", [
+    ("connect('db.test', user, 'FAKE-41z')", "connect('…', user, '…')"),
+    ("""call(f"it's {FAKE!r}", '', 'a\\'FAKE') + 1""",
+     """call(f"…", '', '…') + 1"""),
+    ("text = '''FAKE begins", "text = '''…'''"),
+    ("return total / rows", "return total / rows")])
+def test_a_line_of_code_without_its_texts(line, blank):
+    assert secrets.without_texts(line) == blank
+
+
+def test_a_line_in_the_middle_of_a_text():
+    """It has no quotes of its own to go by."""
+    source = "\n".join([
+        "x = 1  # it's nothing",                                # 1
+        "sql = f'''login",                                      # 2
+        "  sa identified by FAKE-41z day {1/0}",                # 3
+        "  end''' + call('FAKE')",                              # 4
+        'other = "FAKE" + x',                                   # 5
+        'more = "FAKE \\',                                      # 6
+        '  FAKE-41z" + x'])                                     # 7
+    lines = source.split("\n")
+    shown = [secrets.without_texts(line, source, number)
+             for number, line in enumerate(lines, 1)]
+    assert "FAKE" not in "".join(shown)
+    assert shown[2] == shown[3] == shown[6] == "…"
+    assert shown[4] == 'other = "…" + x'        # whatever the comment has
+    # a line that isn't there, or no source, is no trouble
+    assert secrets.without_texts("a = 'x'", source, 99) == "a = '…'"
+    assert secrets.without_texts("a = 'x'", "", 3) == "a = '…'"
+
 
 class TestHide:
     @pytest.mark.parametrize("text", [
@@ -446,6 +536,28 @@ class TestHide:
     def test_a_known_value_anywhere(self):
         assert hide("say hunter2x twice: hunter2x", ["hunter2x"]) == \
             "say {0} twice: {0}".format(mark("hunter2x"))
+
+    @pytest.mark.parametrize("password", [
+        "p@ss w0rd/9#x\"Kq2\\Lm", "Winter+Sale/88=Kq92Zz", "Käse&Kuchen%2026!"])
+    def test_a_known_value_in_other_words(self, password):
+        known = secrets.spelt([password])
+        for said in (
+                password, repr({"x": password}), json.dumps([password]),
+                json.dumps([password], ensure_ascii=False), quote(password),
+                quote(password, safe=""), urlencode({"p": password}),
+                re.sub("%..", lambda two: two[0].lower(), quote_plus(password))):
+            shown = secrets.hide_cut(f"GET /x?u=ann&p={said} failed", known)
+            assert re.fullmatch(r"GET /x\?u=ann&p=\W*(x\W+|p=)?<hidden \d+>\W* "
+                                "failed", shown), shown
+
+    def test_a_line_of_a_known_value(self):
+        """A key of several lines, in a log that is written line by line."""
+        key = "-----BEGIN KEY-----\nMIIFAKE0123456789\nqqFAKE98765432\nFAKE=="
+        # a .env file has one on one line, and the step makes the lines of it
+        for held in (key, key.replace("\n", "\\n")):
+            known = secrets.spelt([held])
+            for line in ("  MIIFAKE0123456789", "got qqFAKE98765432."):
+                assert "FAKE" not in secrets.hide_cut(line, known)
 
     def test_each_has_a_number_of_its_own(self):
         out = hide("a: password=FAKEone1\nb: password=FAKEtwo2\n"

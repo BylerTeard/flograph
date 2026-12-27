@@ -45,6 +45,22 @@ def test_toolbar_carries_run_actions_and_reset_not_undo(native_window):
                       "Reset Selected Caches", "Reset Caches"]
 
 
+def test_the_clock_of_a_scheduled_flow_is_on_the_toolbar(
+        native_window, monkeypatch):
+    clock = _main_toolbar(native_window).actions()[-1]
+    assert not clock.isVisible()
+    native_window.show_schedule_clock("red", "The last run failed.")
+    assert clock.isVisible() and clock.toolTip() == "The last run failed."
+    assert not clock.icon().isNull()
+    asked = []
+    monkeypatch.setattr(native_window.schedules, "show",
+                        lambda **how: asked.append(how))
+    clock.trigger()
+    assert asked == [{"all_of_them": False}]
+    native_window.show_schedule_clock("", "")
+    assert not clock.isVisible()
+
+
 def test_undo_redo_stay_in_the_edit_menu(native_window):
     edit = next(m for m in native_window._menu_root.findChildren(QMenu)
                 if m.title() == "&Edit")

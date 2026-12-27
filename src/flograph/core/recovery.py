@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import threading
 import time
 import uuid
@@ -52,7 +53,11 @@ def _started_ms(pid: int) -> Optional[int]:
     """When a running process started, or None if there is no such process."""
     import psutil
     try:
-        return int(psutil.Process(pid).create_time() * 1000)
+        process = psutil.Process(pid)
+        if sys.platform != "win32" and (
+                process.status() == psutil.STATUS_ZOMBIE):
+            return None     # ended, but listed until its parent has noticed
+        return int(process.create_time() * 1000)
     except psutil.NoSuchProcess:
         return None
     except psutil.Error:

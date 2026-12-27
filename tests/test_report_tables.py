@@ -6,6 +6,8 @@ width), and every conditional-formatting rule the Show Table card was
 displaying — the heatmap, the bars, the highlighted rows, the number
 formats, the hidden helper columns — was simply absent.
 """
+import re
+
 import pytest
 
 pd = pytest.importorskip("pandas")
@@ -139,8 +141,11 @@ class TestTheControls:
         graph, cache, _n = table_node("")
         wide = html_of("![[Sales]]", graph, cache)
         narrow = html_of("![[Sales|width=50%]]", graph, cache)
-        assert 'width="510"' in wide
-        assert 'width="255"' in narrow
+        # a little less than the page is wide, or its last line is cut off
+        whole, half = (int(re.search(r'<table[^>]* width="(\d+)"', page)[1])
+                       for page in (wide, narrow))
+        assert 500 <= whole <= 510
+        assert abs(half - whole / 2) <= 2
 
     def test_rows_cuts_the_table_and_says_so(self):
         frame = pd.DataFrame({"n": range(100)})

@@ -113,7 +113,10 @@ def load_profiles(store: keys.KeyStore | None = None) -> ProfileSet:
     profile = _profile_from_legacy(settings)
     profile_set = ProfileSet([profile], profile.id)
     legacy_key = settings.value("ai/api_key", "", type=str) or ""
-    profiles.save(profile_set)
+    try:
+        profiles.save(profile_set)
+    except OSError:     # nor could anything else be saved: flograph opens
+        return profile_set
     if legacy_key:
         try:
             (store or keys.default_store()).set(profile.key_name, legacy_key)

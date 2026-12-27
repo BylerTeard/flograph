@@ -162,6 +162,41 @@ class TestPlainTablesInTheThemes:
         assert "span[style*=\"font-family:'monospace'\"]:not(td *)" in css
 
 
+class TestOnPaper:
+    """A dark theme prints as ink on white, but its plain tables kept their
+    dark cells: black words on black."""
+
+    def page(self, css):
+        from flograph.ui.report.html import report_html
+        return report_html(R.render_body("Words", lambda ref, port: None),
+                           custom_css=css)
+
+    @pytest.mark.parametrize("name", ["Midnight", "Terminal", "Aurora"])
+    def test_a_dark_theme_prints_its_plain_tables_light(self, name):
+        html = self.page(CSS_TEMPLATES[name])
+        # after the theme, or the theme would win
+        paper = html[html.index(CSS_TEMPLATES[name]) + len(CSS_TEMPLATES[name]):]
+        paper = paper[:paper.index("</style>")]
+        assert "@media print" in paper
+        assert 'table[cellspacing="2"] { background: #fff' in paper
+
+    def test_so_does_a_page_that_was_given_one_long_ago(self):
+        """A theme is copied into the page, which keeps the words it had."""
+        css = """
+table[cellspacing="2"] { background: #111830; }
+table[cellspacing="2"] > tbody > tr > td[bgcolor]:not([bgcolor="#cdced1"]) span:not([style*=" color:"]) {
+  color: #14161c !important;
+}
+"""
+        assert 'table[cellspacing="2"] { background: #fff' in self.page(css)
+
+    @pytest.mark.parametrize("name", sorted(set(CSS_TEMPLATES) - {
+        "Midnight", "Terminal", "Aurora"}))
+    def test_the_others_print_as_they_did(self, name):
+        from flograph.ui.report.css_themes import on_paper
+        assert on_paper(CSS_TEMPLATES[name]) == ""
+
+
 class TestCompactCells:
     """A cell's value is a paragraph (Qt writes it so): a theme's paragraph
     spacing reached every row, and Aurora's plain rows came out 36px tall

@@ -1648,12 +1648,24 @@ def _spans(text: str, known: Iterable[str], code: bool, strict: bool
     return out
 
 
+def _in_other_words(value: str) -> set[str]:
+    """A secret as it is, as JSON has it and as an address does."""
+    raw = value.encode("utf-8", "surrogatepass")
+    coded = {quote(raw), quote(raw, safe=""), quote_plus(raw)}
+    return {value, json.dumps(value)[1:-1],
+            json.dumps(value, ensure_ascii=False)[1:-1], *coded,
+            *(re.sub("%..", lambda two: two[0].lower(), one) for one in coded)}
+
+
 def spelt(known: Iterable[str]) -> frozenset[str]:
-    """These secrets as a message may have them: as they are, on one line, and
-    as Python writes them in a list or an error."""
+    """These secrets as a message may have them: as they are, on one line, a
+    line at a time, as Python writes them in a list or an error, in JSON and
+    in an address."""
     return frozenset(way for value in known for way in (
-        value, " ".join(value.split()), value.replace("\n", " "),
-        repr(value)[1:-1]) if way)
+        *_in_other_words(value), " ".join(value.split()),
+        value.replace("\n", " "), repr(value)[1:-1],
+        *(line for line in re.split(r"[\r\n]+|\\[rn]", value)
+          if len(line) >= _BEGUN)) if way)
 
 
 #: How much of the beginning of a secret is taken for one: before the "…" of
@@ -2454,10 +2466,22 @@ def found_in(text: str, code: bool = False, strict: bool = False) -> set[str]:
     return out
 
 
-def _referred(graph) -> tuple[set[str], dict[str, str]]:
+def _inside(value: str) -> set[str]:
+    """Every secret in a value, brackets and all, also one that may not be
+    worth looking for elsewhere: the password in a connection string. Not an
+    ordinary word."""
+    found = {text for f in _find(value) for text in (
+        value[f.start:f.end].strip(), unquote(value[f.start:f.end]))}
+    found |= {text[1:-1] for text in found      # PWD={correct;horse}
+              if text[:1] + text[-1:] == "{}"}
+    return {text for text in found if not _everyday(text)}
+
+
+def _referred(graph, given: Mapping[str, str] = {}
+              ) -> tuple[set[str], dict[str, str]]:
     """`(environment variables, variables of the flow with their values)` that
     stand where a secret goes, whatever they are called: a password box, a
-    header, the password of an address."""
+    header, the password of an address. `given` as in `of_a_run`."""
     from .core.varlinks import PATTERN, declared_values
 
     names: dict[bool, set[str]] = {True: set(), False: set()}
@@ -2487,7 +2511,7 @@ def _referred(graph) -> tuple[set[str], dict[str, str]]:
                             names[bool(env)].add(name)
     if not names[False]:
         return names[True], {}
-    declared = declared_values(graph)
+    declared = {**declared_values(graph), **given}
     said: dict[str, str] = {}
     todo = list(names[False])
     while todo:                     # db_login = ${env:DB_LOGIN}
@@ -2531,10 +2555,7 @@ def named(graph) -> dict[str, str]:
         value = str(value).strip()
         if len(value) < SHORTEST or _A_FILE.fullmatch(value):
             continue
-        # A password in a connection string, brackets and all
-        inside = {text for f in _find(value) for text in (
-            value[f.start:f.end].strip(), unquote(value[f.start:f.end]))
-            if not _everyday(text)}
+        inside = _inside(value)
         if name in referred and not _everyday(value) \
                 or _is_env_secret(name, value) \
                 or inside and _env_name_says(name) >= _LIKELY:
@@ -2608,12 +2629,12 @@ def in_dots(node) -> Iterable[str]:
                     yield str(entry.get(field.name) or "")
 
 
-def typed(graph) -> frozenset[str]:
+def typed(graph, given: Mapping[str, str] = {}) -> frozenset[str]:
     """The secrets typed into the flow: in password boxes and others that show
     dots, in addresses, headers and code, and in the variables used in any of
     those. Not one that is an ordinary word, number or name: that is masked
     where it was typed, and would hide a column if it were looked for
-    elsewhere."""
+    elsewhere. `given` as in `of_a_run`."""
     out: set[str] = set()
     for node in graph.nodes.values():
         for spec, value in _texts(node):
@@ -2624,10 +2645,78 @@ def typed(graph) -> frozenset[str]:
         out.update(text.strip() for text in in_dots(node) if "${" not in text)
         if node.forked or not node.type_id.startswith("flograph."):
             out |= found_in(node.source or "", code=True)
-    _names, said = _referred(graph)
+    _names, said = _referred(graph, given)
     out.update(value for value in said.values() if "${" not in value)
-    return frozenset(v for v in out if len(v) >= SHORTEST
+    return _worth_seeking(out)
+
+
+def _worth_seeking(found: Iterable[str]) -> frozenset[str]:
+    return frozenset(v for v in found if len(v) >= SHORTEST
                      and not _everyday(v))
+
+
+def of_a_run(graph, given: Mapping[str, str] = {},
+             also: Iterable[str] = ()) -> frozenset[str]:
+    """All that has to be hidden in what a run of this flow says: the secrets
+    it can reach, those typed into it, and those among its variables. `given`
+    are the ones it was started with, if they aren't in the flow yet, and
+    `also` are secrets that nothing in it tells to be any."""
+    from .core.varlinks import declared_values
+
+    variables = {**declared_values(graph), **given}
+    found = {value.strip() for name, value in variables.items()
+             if is_secret_value(name, value)}
+    found.update(value.strip() for value in also)
+    for value in (*variables.values(), *(
+            text for node in graph.nodes.values()
+            for spec, text in _texts(node) if spec.type == "string")):
+        found |= _inside(value)
+    return values(graph) | typed(graph, given) | _worth_seeking(found)
+
+
+def for_a_box(graph, given: Mapping[str, str]) -> set[str]:
+    """Which of these variables, by name, a password box of this flow takes,
+    if they are given one: that can be an ordinary word as well, which is not
+    looked for (`typed`)."""
+    from .core.varlinks import PATTERN
+
+    return {name for node in graph.nodes.values()
+            for spec, text in _texts(node) if _is_password(spec)
+            for env, name in PATTERN.findall(text)
+            if not env and given.get(name, "").strip()
+            and not only_refers(given[name])}
+
+
+# What stands between quotes in a line of code, also where the line ends first
+_QUOTED = re.compile(r"""('''|\"\"\"|'|")(?:\\.|(?!\1).)*(?:\1|\Z)""")
+# The same in a whole script, where a text can go over several lines. What is
+# behind a # is none, though it may well have an apostrophe in it.
+_A_TEXT = re.compile(
+    r"""#[^\n]*|('''|\"\"\"|'|")(?:\\.|(?!\1).)*(?:\1|\Z)""", re.DOTALL)
+
+
+@lru_cache(maxsize=16)
+def _lines_in_texts(source: str) -> frozenset[int]:
+    """The lines of some code that begin in the middle of a text. A step that
+    prints a thousand tracebacks asks about the same few files each time."""
+    found, line, at = set(), 1, 0
+    for text in _A_TEXT.finditer(source):
+        line, at = line + source.count("\n", at, text.start()), text.start()
+        if text[1]:         # not where the file ends with it
+            found.update(range(line + 1, line + 1 + source.count(
+                "\n", at, text.end() - 1)))
+    return frozenset(found)
+
+
+def without_texts(line: str, source: str = "", number: int = 0) -> str:
+    """A line of code with nothing left between its quotes, such as
+    `connect('…', '…')`: a password typed there has no name to go by. If it is
+    line `number` of `source` and begins in the middle of a text over several
+    lines, it doesn't show where that ends, and nothing is left of it."""
+    if number in _lines_in_texts(source):
+        return "…"
+    return _QUOTED.sub(lambda text: f"{text[1]}…{text[1]}"
+                       if text[0] != 2 * text[1] else text[0], line)
 
 
 # ------------------------------------------------------ on the way to the disk
@@ -2647,8 +2736,7 @@ def _forms(value: str) -> frozenset[bytes]:
     """A secret as it may lie in a pickle: as it is, in an address, in JSON,
     in a Basic header, or in a NumPy array of fixed-width text."""
     raw = value.encode("utf-8", "surrogatepass")
-    texts = {value, json.dumps(value)[1:-1],
-             json.dumps(value, ensure_ascii=False)[1:-1]}
+    texts = _in_other_words(value)
     if "\\" in value:               # out of a JSON file that is itself a key
         try:
             texts.add(json.loads(f'"{value}"'))
@@ -2656,8 +2744,7 @@ def _forms(value: str) -> frozenset[bytes]:
             pass
     return frozenset({
         *(text.encode("utf-8", "surrogatepass") for text in texts),
-        *(quoted(raw).encode() for quoted in (quote, quote_plus)),
-        quote(raw, safe="").encode(), *_in_base64(raw),
+        *_in_base64(raw),
         value.encode("utf-32-le", "surrogatepass")})
 
 

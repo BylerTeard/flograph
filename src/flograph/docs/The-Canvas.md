@@ -454,6 +454,9 @@ and with the window: several at once are no quicker than one after the other,
 but the window goes on answering.
 Cancellation is cooperative and stops every node in flight.
 
+A flow can also run by itself, with flograph closed. That is off until you turn
+it on under **Settings ▸ General ▸ Schedules**: see [[Scheduled Flows]].
+
 **Ctrl+Z** undoes anything — every graph mutation is on the undo stack.
 
 See [[Keyboard Shortcuts]] for the complete list.

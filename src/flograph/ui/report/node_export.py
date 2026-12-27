@@ -2,24 +2,43 @@
 
 A worker asks; this renders on the GUI thread and answers. The render is the
 same one the page's Save HTML… and Export PDF… buttons do — `render_report`
-at print resolution, then `report_html` or `export_pdf` — so the file a run
-writes is the file a click would have.
+at print resolution, then `report_html` or `pdf_bytes` — so the file a run
+writes is the file a click would have. The worker writes it.
+
+It needs nothing of the window but the thread: `flograph run` makes one of
+these for its engine as well.
 
 Requests are served one at a time. `render_report` re-enters the event loop
 (a web chart is printed to a picture, and that waits), so a second request
-arriving mid-render would otherwise start a render inside the first one.
+arriving mid-render would otherwise start a render inside the first one. For
+the same reason one waits until the window has drawn what it is drawing.
 """
 from __future__ import annotations
 
 from collections import deque
-from pathlib import Path
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtGui import QFontDatabase
 
+from flograph.core import app_facts
 from flograph.core.page_setup import shows_date
 from flograph.core.reportlinks import card_text, embedded_nodes
 from flograph.engine import report_export
 from flograph.engine.report_export import ExportRequest, ReportExportError
+
+
+#: How long until it is looked at again whether the window is done drawing.
+LOOK_AGAIN_MS = 50
+
+
+def _window_is_drawing() -> bool:
+    """Whether this was called from inside a render of the window's: a page or
+    a card on screen, which waits for a picture in an event loop. A report
+    drawn there gets no pictures, or a grey box where one would be."""
+    from . import html_snapshot, plotly_snapshot
+    return (plotly_snapshot._batch is not None
+            or plotly_snapshot._SNAPSHOTTER._busy
+            or html_snapshot._SNAPSHOTTER._busy)
 
 
 class ReportNodeExporter(QObject):
@@ -60,7 +79,13 @@ class ReportNodeExporter(QObject):
 
     def _on_asked(self, request: ExportRequest) -> None:
         self._queue.append(request)
-        if self._busy:
+        self._serve_all()
+
+    def _serve_all(self) -> None:
+        if self._busy or not self._queue:
+            return
+        if _window_is_drawing():
+            QTimer.singleShot(LOOK_AGAIN_MS, self._serve_all)
             return
         self._busy = True
         try:
@@ -83,48 +108,53 @@ class ReportNodeExporter(QObject):
             request.done()
 
     def _save(self, request: ExportRequest) -> None:
-        from .export import export_pdf
+        graph = self._engine.graph
+        if request.fmt == "Markdown":
+            report_export.save_markdown(request, graph)
+            return
+        from .export import pdf_bytes
         from .html import report_html
         from .render import render_report
 
-        graph = self._engine.graph
-        page = graph.pages.get(request.page_id)
-        if page is None or page.kind != "report":
-            raise ReportExportError("choose the report page to save")
+        page = report_export.report_page(graph, request)
         report_export.prepare_path(request, page.title)
+        if not QFontDatabase.families():
+            # every letter would be a black box, without a word about it
+            raise ReportExportError(
+                "there are no fonts here to write a report with. Install "
+                "some, such as DejaVu")
         # a Report card on the page is set there as its text
         texts = [page.body, *(card_text(graph.nodes[node_id]) or ""
                               for node_id in embedded_nodes(graph, page.body))]
-        request.dated = request.fmt != "Markdown" and (
+        request.dated = (
             any("[[flograph.date" in text.casefold() for text in texts)
             or shows_date(page.setup))
-        if request.fmt == "Markdown":
-            # the page as written: nothing to render, so nothing can be
-            # missing from it — embeds stay as the ![[…]] they are
-            request.markdown = page.body
-            if request.path and not request.abandoned:
-                with open(request.path, "w", encoding="utf-8",
-                          newline="") as file:
-                    file.write(page.body)
-            return
-        rendered = render_report(page.body, graph, self._engine.cache,
-                                 image_scale=2.0, setup=page.setup,
-                                 page_break_rule=False,
-                                 live=request.fmt == "HTML"
-                                 or request.want_html)
-        request.problems = [*rendered.out_of_date, *rendered.problems]
-        if request.abandoned:
-            return
-        if request.problems and not request.save_anyway:
-            raise ReportExportError(report_export.refusal(request.problems))
-        html = ""
+
+        def drawn(live: bool):
+            with app_facts.given(graph, app_facts.of_run_so_far(self._engine)):
+                rendered = render_report(page.body, graph, self._engine.cache,
+                                         image_scale=2.0, setup=page.setup,
+                                         page_break_rule=False, live=live)
+            request.problems += [*rendered.out_of_date, *rendered.problems]
+            return rendered
+
+        # a web page and paper are each set in their own way
         if request.fmt == "HTML" or request.want_html:
+            rendered = drawn(live=True)
+            if request.abandoned:
+                return
             html = report_html(rendered, page.title, setup=page.setup,
                                custom_css=page.custom_css, web=page.web)
-        if request.path:
-            if request.fmt == "PDF":
-                export_pdf(rendered.document, request.path, title=page.title,
-                           setup=page.setup)
-            else:
-                Path(request.path).write_text(html, encoding="utf-8")
-        request.html = html if request.want_html else ""
+            request.content = html.encode("utf-8")
+            request.html = html if request.want_html else ""
+        if request.fmt == "PDF" and request.path:
+            rendered = drawn(live=False)
+            if request.abandoned:
+                return
+            request.advice = rendered.advice
+            request.unreadable = rendered.unreadable
+            request.content = pdf_bytes(rendered.document, title=page.title,
+                                        setup=page.setup,
+                                        problems=request.problems)
+        if request.problems and not request.save_anyway:
+            raise ReportExportError(report_export.refusal(request.problems))

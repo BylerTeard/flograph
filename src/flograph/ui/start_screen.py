@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QWidget)
 
 from . import theme
+from .schedule_watch import note_of
 from .window_frame import _RecentRow, frame_icon, project_display_name
 from flograph.ui import theme as _theme  # noqa: E402
 
@@ -51,10 +52,11 @@ QPushButton#start_primary {{
     background: {theme.BUTTON_ACCENT.name()}; border-color: transparent;
     color: #ffffff;
 }}
-QPushButton#start_link {{
+QPushButton#start_link, QPushButton#start_look {{
     background: transparent; border: none; color: #8b8f99; padding: 4px 2px;
 }}
-QPushButton#start_link:hover {{ color: #e5e7eb; }}
+QPushButton#start_link:hover, QPushButton#start_look {{ color: #e5e7eb; }}
+QPushButton#start_look:hover {{ text-decoration: underline; }}
 QLineEdit {{
     background: #24262c; color: #e5e7eb; border: 1px solid #3a3d46;
     border-radius: 5px; padding: 6px 8px;
@@ -263,7 +265,16 @@ class StartScreen(QWidget):
         self.search.setPlaceholderText("Search recent workflows")
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self._apply_search)
+        # only there when a scheduled flow needs a look
+        self.schedule_link = QPushButton()
+        self.schedule_link.setObjectName("start_look")
+        self.schedule_link.setCursor(Qt.PointingHandCursor)
+        self.schedule_link.clicked.connect(
+            lambda: self._window.schedules.show(all_of_them=True))
+        self.schedule_link.hide()
+        right.addWidget(self.schedule_link)
         right.addWidget(self.search)
+        self._window.schedules.changed.connect(self._note_schedules)
 
         rows_host = QWidget()
         rows_host.setObjectName("start_rows")
@@ -327,6 +338,30 @@ class StartScreen(QWidget):
             f"Back to {project_display_name(window._project_path)}"
             if has_work else "Start on an Empty Canvas")
         self._apply_search(self.search.text())
+        self._note_schedules()          # what is known of them by now
+        window.schedules.look()
+
+    def _note_schedules(self) -> None:
+        """A flow that runs by itself says so, in place of when it was last
+        edited."""
+        schedules, now = self._window.schedules, datetime.now()
+        for row, _haystack in self._rows:
+            one = schedules.of(row._path)
+            label = getattr(row, "detail_label", None)
+            if label is None or one is None and not label.property("light"):
+                continue
+            label.setText(note_of(one, now) if one else _edited(row._path))
+            label.setProperty("light", one.light if one else "")
+            label.style().polish(label)
+        wrong = [one.schedule.name for one in schedules.known
+                 if one.needs_a_look and one.is_ours]
+        self.schedule_link.setVisible(bool(wrong))
+        if wrong:
+            more = f" and {len(wrong) - 3} more" if len(wrong) > 3 else ""
+            self.schedule_link.setText(
+                (f"{len(wrong)} scheduled flows need a look: " if len(wrong) > 1
+                 else "A scheduled flow needs a look: ")
+                + ", ".join(wrong[:3]).replace("&", "&&") + more)
 
     def _add_section(self, title: str, paths: list) -> None:
         heading = self._heading(title)

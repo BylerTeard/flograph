@@ -4,6 +4,8 @@
     flograph path/to/flow.flograph       open the GUI with that project loaded
     flograph run flow.flograph           run the flow to completion, no GUI
     flograph run flow.flograph --var region=North   ... with a Variables override
+    flograph run flow.flograph --unattended   ... with nobody there: keeps a
+                                         log, and a note beside a late report
     flograph check flow.flograph         what an update changes (see check_cli)
     flograph pack list|install|link|...  manage node packs (see pack_cli)
     flograph --version
@@ -11,14 +13,22 @@
 `run` is the headless path (see `flograph.engine.headless`): it loads the
 file, applies any `--var name=value` overrides, runs the whole graph on a
 `QCoreApplication` — no widgets, no display — and exits non-zero if a node
-failed. Run Flow uses internal output-capture flags to return a value from a
+failed. A flow that saves a report is drawn with Qt's widgets and the
+machine's fonts, and still shows nothing. Run Flow uses internal output-capture flags to return a value from a
 named Flow Output node. It still needs PySide6 installed, because the engine
-uses Qt signals and an event loop; it does not need a screen. Anything that is not a
-recognised subcommand or flag opens the GUI, so `flograph` and
-`flograph some.flograph` behave exactly as before.
+uses Qt signals and an event loop; it does not need a screen.
+
+`run --unattended [--timeout 2h]` is the same with a second, small process
+beside it that sees to the end of the run (see `flograph.unattended`).
+`--timeout` alone asks for it too.
+
+Anything that is not a recognised subcommand or flag opens the GUI, so
+`flograph` and `flograph some.flograph` behave exactly as before.
 """
 from __future__ import annotations
 
+import contextlib
+import os
 import sys
 
 
@@ -30,7 +40,28 @@ def _version() -> str:
         return "unknown"
 
 
+def _schedule_in(args: list[str]) -> str:
+    """The file after --schedule, or ""."""
+    for arg, after in zip(args, [*args[1:], ""]):
+        name, given, value = arg.partition("=")
+        if name == "--schedule":
+            return value if given else after
+    return ""
+
+
+def _find_what_lies_here() -> None:
+    """flograph starts itself with -P, so that a random.py beside a flow is not
+    taken for Python's own. The folder it is started in then comes last instead
+    of first: a step can still import the prices.py there."""
+    if sys.flags.safe_path:
+        with contextlib.suppress(OSError):      # the folder is gone
+            here = os.getcwd()
+            if here not in sys.path:
+                sys.path.append(here)
+
+
 def main(argv: list[str] | None = None) -> int:
+    _find_what_lies_here()
     # A crash inside Qt — an abort, a segfault — leaves nothing behind but an
     # exit code, and a coredump too truncated to walk. faulthandler catches
     # those signals and prints the Python stack of every thread to stderr on
@@ -51,6 +82,16 @@ def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
 
     if args and args[0] == "run":
+        try:
+            from flograph import unattended
+            if unattended.is_asked_for(args[1:]):
+                return unattended.main(args[1:])
+        except Exception:
+            schedule = _schedule_in(args)
+            if not schedule:
+                raise
+            from flograph.notifications import could_not_start
+            return could_not_start(schedule)
         from flograph.engine.headless import main as headless_main
         return headless_main(args[1:])
 

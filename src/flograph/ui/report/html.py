@@ -25,6 +25,9 @@ from __future__ import annotations
 import base64
 import re
 
+from .export import READ_ANCHOR
+from .render import PAPER_LINK
+
 #: Qt writes its images as <img src="embed:0" ...>. Matched with the quotes
 #: so that replacing index 1 cannot also hit the start of index 10.
 _SRC = 'src="{}"'
@@ -209,7 +212,7 @@ details.fg-details[open] > summary { background: #16233f; }
 # The themes made for live pages — compact, and aware of the live charts
 # and tables. Kept in their own module: they are long, and they are about
 # Qt's markup in a way the three above are not.
-from .css_themes import COMPACT_CELLS, LIVE_THEMES  # noqa: E402
+from .css_themes import COMPACT_CELLS, LIVE_THEMES, on_paper  # noqa: E402
 for _name in ("Clean", "Editorial", "Slate"):
     CSS_TEMPLATES[_name] += COMPACT_CELLS
 CSS_TEMPLATES.update(LIVE_THEMES)
@@ -276,9 +279,11 @@ def page_style(setup) -> str:
     from flograph.core.page_setup import page_css
     return f"""
 {page_css(setup)}
+/* the paper between its margins (WIDE_JS) */
+:root {{ --fg-paper: {setup.body_mm()[0] * 96 / 25.4:.0f}px; }}
 body {{
   margin: 0;
-  padding: 24px 32px;
+  padding: var(--fg-pad, 24px 32px);
   background: #ffffff;
   color: #111111;
 }}
@@ -318,10 +323,13 @@ def report_html(rendered, title: str = "", setup=None,
     """
     from .compact import compact_qt_html
     from .live import make_live, size_tables
-    html = compact_qt_html(rendered.document.toHtml())
+    from .settle import hold
+    html = hold(compact_qt_html(rendered.document.toHtml()))
     html = make_live(html, rendered, plotly_src)
     html = size_tables(html, rendered)
     html = web_buttons(html)
+    html = _links_as_styled(html)
+    html = _ending_with(html, getattr(rendered, "read_line", ""))
     for index, image in enumerate(rendered.images):
         payload = rendered.animations.get(index)
         mime = _animation_mime(payload) if payload else None
@@ -331,6 +339,8 @@ def report_html(rendered, title: str = "", setup=None,
         html = html.replace(_SRC.format(f"embed:{index}"), _SRC.format(uri))
     if setup is not None:
         html = _styled(html, page_style(setup))
+        if "<table" in html:
+            html = _styled(html, WIDE_CSS, f"<script>{WIDE_JS}</script>")
     from flograph.core.web_layout import WebSettings
     from .web_layout import apply_layout, icon_link
     # the page's front matter wins over its Web Layout settings
@@ -341,10 +351,77 @@ def report_html(rendered, title: str = "", setup=None,
         html = _styled(html, "", head_extra=icon_link(web.icon))
     title = web.title or title
     if custom_css:
-        html = _styled(html, custom_css)
+        html = _styled(html, custom_css + on_paper(custom_css))
     if auto_refresh:
         html = _styled(html, "", head_extra=_AUTO_REFRESH)
     return _titled(html, title)
+
+
+#: A table wider than the paper is printed smaller, its words wrapped; it was
+#: cut off at the paper's edge. Measured as the page goes to the printer, in
+#: the page's own letters, whatever theme it has. `--fg-paper` is page_style's.
+WIDE_CSS = """
+.fg-printed .flograph-table > thead > tr > th,
+.fg-printed .flograph-table > tbody > tr > td { white-space: normal; }
+.fg-printed .flograph-table > tbody > tr > td[nowrap] { white-space: nowrap; }
+.fg-printed .fg-tab, .fg-printed .fg-page { display: block !important; }
+.fg-printed { --fg-pad: 0px; }                   /* as page_style prints */
+"""
+
+WIDE_JS = r"""
+(function () {
+  "use strict";
+  var LAYOUT = '[style*="border-style:none"]';     // a ```columns block
+  var root = document.documentElement;
+  function boxes() {
+    return Array.prototype.filter.call(
+      document.querySelectorAll("table:not(" + LAYOUT + ")"),
+      function (t) { return !t.parentElement.closest("table:not(" + LAYOUT + ")"); }
+    ).map(function (t) { return t.closest(".fg-table") || t; });
+  }
+  function inside(el) {
+    var css = getComputedStyle(el);
+    return el.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+  }
+  function room(box) {
+    var cell = box.parentElement.closest("td");
+    if (!cell) return inside(box.parentElement);
+    var columns = cell.closest("table");
+    return inside(columns.parentElement) * cell.offsetWidth / columns.offsetWidth
+           - cell.offsetWidth + inside(cell);
+  }
+  function need(box) {
+    var table = box.matches("table") ? box : box.querySelector("table");
+    var was = table.style.width;
+    var round = box === table ? 0
+                : box.offsetWidth - box.querySelector(".fg-scroll").offsetWidth;
+    table.style.width = "min-content";
+    var width = table.offsetWidth + round;
+    table.style.width = was;
+    return width;
+  }
+  addEventListener("beforeprint", function () {
+    var paper = getComputedStyle(root).getPropertyValue("--fg-paper").trim();
+    var body = document.body, was = body.style.cssText, all = boxes();
+    root.classList.add("fg-printed");
+    // the page as wide as the paper, and its tables out of the way
+    body.style.cssText += ";box-sizing:border-box!important;width:" + paper
+      + "!important;min-width:0!important;max-width:none!important";
+    all.forEach(function (box) { box.style.display = "none"; });
+    var rooms = all.map(room);
+    all.forEach(function (box) { box.style.display = ""; });
+    var needs = all.map(need);
+    body.style.cssText = was;
+    all.forEach(function (box, i) {
+      if (rooms[i] > 0 && needs[i] > rooms[i]) box.style.zoom = rooms[i] / needs[i];
+    });
+  });
+  addEventListener("afterprint", function () {
+    root.classList.remove("fg-printed");
+    boxes().forEach(function (box) { box.style.zoom = ""; });
+  });
+})();
+"""
 
 
 #: An Action Button in a report, as the Web preview draws it. Only the
@@ -378,6 +455,39 @@ def web_buttons(html: str) -> str:
 
     html, count = _BUTTON_RE.subn(face, html)
     return _styled(html, BUTTON_CSS) if count else html
+
+
+_LINK_RE = re.compile(
+    rf'(<a href="[^"]*"><span style="[^"]*) color:{PAPER_LINK};')
+
+
+def _links_as_styled(html: str) -> str:
+    """The links in the colour of the page's CSS, where that has one. Qt
+    writes theirs on each, where it counted for more."""
+    html, count = _LINK_RE.subn(r"\1", html)
+    return _styled(html, f"a {{ color: {PAPER_LINK}; }}") if count else html
+
+
+#: The line that says when the data was read. Paler than the page's own words
+#: whatever colour a theme gives them, dark ones included.
+READ_CSS = """
+.fg-read { margin-top: 1.5em; font-size: 12px; opacity: .72; }
+"""
+
+_READ_RE = re.compile(rf'<p\b[^>]*><a name="{READ_ANCHOR}"></a>.*?</p>',
+                      re.IGNORECASE | re.DOTALL)
+
+
+def _ending_with(html: str, line: str) -> str:
+    """The page with this line at its end, and without the one the paper has,
+    which is grey for white paper and may not be there at all."""
+    html = _READ_RE.sub("", html)
+    if not line:
+        return html
+    from .web_layout import _before
+    return _styled(_before(html, "</body>", f'<footer class="fg-read">'
+                                            f"{_escape(line)}</footer>"),
+                   READ_CSS)
 
 
 #: Injected only into the throwaway copy behind Open in Browser, never into

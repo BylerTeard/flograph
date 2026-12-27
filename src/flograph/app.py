@@ -119,28 +119,18 @@ def _tear_down(window) -> None:
     """
     import shiboken6
     from PySide6.QtCore import QCoreApplication, QEvent
-    from PySide6.QtWidgets import QApplication
 
     from flograph.engine.context import leaving
     from flograph.engine.worker import see_steps_out
+    from flograph.ui.report.no_window import (delete_web_views,
+                                              release_gl_context)
 
     leaving.set()           # see_steps_out clears it
     # views already handed to deleteLater die the ordinary way first
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-    try:
-        from PySide6.QtWebEngineWidgets import QWebEngineView
-    except ImportError:
-        QWebEngineView = None
-    if QWebEngineView is not None:
-        views = [w for w in QApplication.allWidgets()
-                 if isinstance(w, QWebEngineView)]
-        for view in views:
-            # deleting one can take another with it (a parent view's page)
-            if shiboken6.isValid(view):
-                _release_gl_context()
-                shiboken6.delete(view)
+    delete_web_views()
     if shiboken6.isValid(window):
-        _release_gl_context()
+        release_gl_context()
         shiboken6.delete(window)
     # A step may still be running, and must not outlive what it reports through.
     see_steps_out()
@@ -149,16 +139,11 @@ def _tear_down(window) -> None:
     layouts = sys.modules.get("flograph.ui.report.layout_job")
     if layouts is not None:
         layouts.see_layouts_out()
+    # Nor what Windows is being asked about the schedules.
+    asked = sys.modules.get("flograph.ui.windows_tasks")
+    if asked is not None:
+        asked.see_out()
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
-
-
-def _release_gl_context() -> None:
-    """Leave no GL context current (see `_tear_down`)."""
-    from PySide6.QtGui import QOpenGLContext
-
-    context = QOpenGLContext.currentContext()
-    if context is not None:
-        context.doneCurrent()
 
 
 if __name__ == "__main__":

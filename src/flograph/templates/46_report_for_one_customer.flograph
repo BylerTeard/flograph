@@ -1,0 +1,179 @@
+{
+  "flograph_version": "0.1.32",
+  "schema": 1,
+  "graph": {
+    "nodes": [
+      {
+        "id": "t46_note",
+        "type": "flograph.util.note",
+        "pos": [
+          0,
+          -280
+        ],
+        "params": {
+          "width": 700,
+          "height": 200,
+          "text": "# One statement, for one customer\n\nType another name in **Customer**, such as `St. Mary`, and press **F5**. The table, the total and the page **Statement** follow, because **Filter Rows** looks for `${customer}`.\n\n**Save the statement** writes the page as a PDF: **Save to** is `~/Statements/${customer}`. That is the folder Statements in your user folder, and a file with the customer's name.\n\n**One for every customer?** Save this flow as your own, then open the example *Report For Every Customer*."
+        },
+        "code": null,
+        "label": null,
+        "z": 0
+      },
+      {
+        "id": "t46_customer",
+        "type": "flograph.input.text",
+        "pos": [
+          0,
+          0
+        ],
+        "params": {
+          "caption": "Customer",
+          "value": "Acme Ltd",
+          "variable": "customer",
+          "width": 240,
+          "height": 100
+        },
+        "code": null,
+        "label": "Customer",
+        "z": 1
+      },
+      {
+        "id": "t46_orders",
+        "type": "flograph.io.table",
+        "pos": [
+          0,
+          220
+        ],
+        "params": {
+          "width": 460,
+          "height": 420,
+          "data": "{\"version\": 2, \"columns\": [{\"name\": \"customer\", \"type\": \"text\"}, {\"name\": \"date\", \"type\": \"date\"}, {\"name\": \"item\", \"type\": \"text\"}, {\"name\": \"amount\", \"type\": \"number\"}], \"rows\": [[\"Acme Ltd\", \"2026-10-02\", \"Paper, A4, 20 boxes\", 340.0], [\"Fjord A/S\", \"2026-10-05\", \"Office chairs, 4\", 1180.0], [\"St. Mary\", \"2026-10-09\", \"Desk lamps, 10\", 415.5], [\"Beta: West\", \"2026-10-14\", \"Printer\", 629.0], [\"Fjord A/S\", \"2026-10-21\", \"Paper, A4, 5 boxes\", 85.0], [\"Acme Ltd\", \"2026-11-03\", \"Toner, black, 6\", 474.0], [\"St. Mary\", \"2026-11-11\", \"Whiteboard\", 189.9], [\"Beta: West\", \"2026-11-18\", \"Toner, colour, 3\", 291.0], [\"Fjord A/S\", \"2026-11-26\", \"Standing desk\", 1245.0], [\"Acme Ltd\", \"2026-12-01\", \"Office chairs, 2\", 590.0], [\"St. Mary\", \"2026-12-08\", \"Paper, A4, 8 boxes\", 136.0], [\"Fjord A/S\", \"2026-12-15\", \"Desk lamps, 2\", 83.1]]}"
+        },
+        "code": null,
+        "label": "Orders",
+        "z": 2
+      },
+      {
+        "id": "t46_theirs",
+        "type": "flograph.transform.filter_rows",
+        "pos": [
+          700,
+          380
+        ],
+        "params": {
+          "column": "customer",
+          "match": "equals",
+          "value": "${customer}"
+        },
+        "code": null,
+        "label": "This customer's orders",
+        "z": 3
+      },
+      {
+        "id": "t46_table",
+        "type": "flograph.viz.show_table",
+        "pos": [
+          1000,
+          40
+        ],
+        "params": {
+          "show": "date, item, amount",
+          "totals": "sum",
+          "format_rules": "amount format ,.2f\ndate label \"Date\"\nitem label \"What\"\namount label \"Amount\"",
+          "width": 460,
+          "height": 320
+        },
+        "code": null,
+        "label": "Orders of this customer",
+        "z": 4
+      },
+      {
+        "id": "t46_total",
+        "type": "flograph.viz.card",
+        "pos": [
+          1000,
+          480
+        ],
+        "params": {
+          "column": "amount",
+          "aggregation": "Sum",
+          "label": "Ordered in all",
+          "format": ",.2f",
+          "width": 220,
+          "height": 120
+        },
+        "code": null,
+        "label": "Total",
+        "z": 5
+      },
+      {
+        "id": "t46_save",
+        "type": "flograph.io.save_report",
+        "pos": [
+          1700,
+          380
+        ],
+        "params": {
+          "page": "t46_page",
+          "format": "PDF",
+          "path": "~/Statements/${customer}"
+        },
+        "code": null,
+        "label": "Save the statement",
+        "z": 6
+      }
+    ],
+    "connections": [
+      {
+        "id": "t46_c1",
+        "src": [
+          "t46_orders",
+          "table"
+        ],
+        "dst": [
+          "t46_theirs",
+          "table"
+        ]
+      },
+      {
+        "id": "t46_c2",
+        "src": [
+          "t46_theirs",
+          "filtered"
+        ],
+        "dst": [
+          "t46_table",
+          "table"
+        ]
+      },
+      {
+        "id": "t46_c3",
+        "src": [
+          "t46_theirs",
+          "filtered"
+        ],
+        "dst": [
+          "t46_total",
+          "table"
+        ]
+      }
+    ],
+    "frames": [],
+    "shapes": [],
+    "pages": [
+      {
+        "id": "t46_page",
+        "title": "Statement",
+        "kind": "report",
+        "color": null,
+        "maximized_tile": null,
+        "view_mode": false,
+        "body": "# Statement for ![[Customer]]\n\nOrders from October to December 2026. They come to **![[Total]]** in all.\n\n![[Orders of this customer]]\n\nSomething not right? Write to accounts@example.com.\n",
+        "setup": {},
+        "tiles": []
+      }
+    ],
+    "env_path": "",
+    "date_order": "day"
+  }
+}

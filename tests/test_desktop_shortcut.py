@@ -23,6 +23,7 @@ from flograph.ui import desktop_shortcut as ds
 from flograph.ui import mainwindow as mod
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+_run = subprocess.run       # the tests put something else in its place
 
 
 @pytest.fixture
@@ -61,7 +62,7 @@ class TestResolveLaunch:
         launch = ds.resolve_launch(main_module=fake_main)
 
         assert launch.kind == "onefile"
-        assert launch.argv == [ds.python_exe(), str(bundle)]
+        assert launch.argv == [ds.python_exe(), "-P", str(bundle)]
         assert launch.workdir == str(tmp_path)
 
     def test_installed_package_runs_dash_m(self):
@@ -69,15 +70,15 @@ class TestResolveLaunch:
                                    probe=lambda _: True)
 
         assert launch.kind == "module"
-        assert launch.argv == [ds.python_exe(), "-m", "flograph"]
+        assert launch.argv == [ds.python_exe(), "-P", "-m", "flograph"]
 
     def test_uninstalled_checkout_falls_back_to_main_py(self):
         launch = ds.resolve_launch(main_module=types.SimpleNamespace(),
                                    probe=lambda _: False)
 
         assert launch.kind == "source"
-        assert Path(launch.argv[1]).name == "main.py"
-        assert Path(launch.argv[1]).exists()
+        assert Path(launch.argv[2]).name == "main.py"
+        assert Path(launch.argv[2]).exists()
 
     def test_the_command_names_an_interpreter_never_bare_python(self):
         launch = ds.resolve_launch(main_module=types.SimpleNamespace(),
@@ -98,6 +99,22 @@ class TestResolveLaunch:
 
         assert launch.argv[-1] == str(project)
         assert launch.workdir == str(tmp_path)
+
+    def test_what_lies_beside_the_project_is_not_run(self, tmp_path):
+        """The shortcut starts in the project's folder, and Python would take
+        the random.py there for its own."""
+        (tmp_path / "random.py").write_text("raise SystemExit('not mine')")
+        launch = ds.resolve_launch(str(tmp_path / "sales.flograph"),
+                                   main_module=types.SimpleNamespace(),
+                                   probe=lambda _: True)
+        python = Path(launch.argv[0]).with_name("python.exe")
+        # up to where the project is named; --version opens no window
+        done = _run([str(python) if python.exists() else launch.argv[0],
+                     *launch.argv[1:-1], "--version"], cwd=launch.workdir,
+                    capture_output=True, text=True, timeout=120)
+
+        assert (done.returncode, done.stdout[:9]) == (0, "flograph "), (
+            done.stderr)
 
     def test_probe_ignores_our_pythonpath(self, monkeypatch):
         """A fresh interpreter is what matters: importable only because of
@@ -175,7 +192,7 @@ class TestLinuxEntry:
         assert path == desktop / "Sales flow.desktop"
         assert "Type=Application" in text
         assert "Name=Sales flow" in text
-        assert f"Exec={launch.argv[0]} -m flograph" in text
+        assert f"Exec={launch.argv[0]} -P -m flograph" in text
         assert "Terminal=false" in text
         assert path.stat().st_mode & 0o111  # executable, or nothing launches it
 

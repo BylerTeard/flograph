@@ -90,6 +90,28 @@ flograph
 - **Heavy imports go inside `run()`, not top-level** — top-level code executes at registry load for every node.
 - **matplotlib: OO API only** (`matplotlib.figure.Figure()`), never `pyplot`. Not thread-safe from the worker, so a node that draws with it declares `NODE["exclusive"] = True` — `viz/show_plot.py` and `viz/chart_per_value.py` do.
 
+- **`launch.py` alone knows how this flograph is started again**: a process
+  of our own is `run_command(...)`, a command kept for later (a shortcut, a
+  task) is `resolve_launch` or `run_launch`. Never build one from
+  `sys.executable`: a bundle, a checkout and an installed copy differ.
+- **A run with nobody there is two processes.** `unattended.py` watches, an
+  ordinary `flograph run --record` carries the flow out, and
+  `processes.start_tied` sees to it that the second never outlives the
+  first. The one that watches (`unattended.py`, `schedules.py`, `launch.py`,
+  `processes.py`, `engine/runlog.py`) imports no Qt and no pandas
+  (`test_runlog.py`). `notifications.py` needs nothing but Python itself: it
+  tells of a run that died because flograph's other modules weren't there. Every text of a record goes through `runlog.Writer`,
+  which hides keys and never raises.
+- **Only `ui/windows_tasks.py` talks to Task Scheduler**, and only
+  `notifications.py` shows Windows' notifications and writes the registry entry
+  they need. `FLOGRAPH_SCHEDULER=off` stops both; the tests set it, and so
+  must any script that starts flograph.
+- **Schedules are off by default** (Settings > General > Schedules,
+  `MainWindow.set_schedules_enabled`): many a work PC allows no tasks. What
+  shows or reads them asks `ScheduleWatch.on` first, so that with it off there
+  is no way in and Windows isn't asked. They can't be turned off while this PC
+  still has one.
+
 ## Node contract
 
 Every node script must define:
@@ -99,7 +121,7 @@ Every node script must define:
 - Keys and passwords: `secrets.py` knows which text is one. A result holding a known one is never written to a project (`cache_persistence.KeepOut`), and text bound for an AI service goes through `secrets.hide`.
 - How a result is laid out in the project file is `engine/blobs.py`, and only that: it is read with `blobs.load` or, to search it, `blobs.chunks`, never by looking at its first bytes somewhere else. Saved files name `blobs.stored_text` and `cache_persistence._with_post_script`, so neither may move. pyarrow is a benefit and never a requirement: a project saved with it opens without it (`tests/test_blobs.py` does so with the import blocked).
 - Per-instance **Drop Output** (`NodeInstance.drop_output`, rules in `core/drop_output.py`): on, the engine drops the value after the last reader in the run (`scheduler._hold/_consumed/_release`), `released` marks it (runtime only), and `build_plan._with_released` re-runs it when a planned reader or an aimed run needs it. Clean-but-uncached is a real state now — don't "fix" it by dirtying.
-- `version` is the node type's own edition, shown in the properties panel and the library tooltip. **Bump it whenever you change a node's params or behaviour.** It is the only way a user can tell the node in front of them from the one it replaced: the package version cannot, since two checkouts of one release carry the same number, and a node file copied into a user-nodes folder carries no package version at all. New nodes start at `"1.0"`; a test fails if a builtin has none. A correction in shared code (`core/`, mostly) changes no script, so files would go on showing the old result as current: raise the version of every step it reaches as well, and where a wrong result is put right add an entry to `core/corrections.py`, which users read. `tests/test_helper_reach.py` fails until somebody has decided, and names the steps; `python scripts/helper_reach.py` renews its record. A new builtin also goes in one of the lists in `engine/check_steps.py`, which say what the check after an update may run, and gets a line in `core/node_words.py`: the everyday words it is found by ("vlookup" is Join). Never put those in the script, and never a word that isn't true of the node.
+- `version` is the node type's own edition, shown in the properties panel and the library tooltip. **Bump it whenever you change a node's params or behaviour.** It is the only way a user can tell the node in front of them from the one it replaced: the package version cannot, since two checkouts of one release carry the same number, and a node file copied into a user-nodes folder carries no package version at all. New nodes start at `"1.0"`; a test fails if a builtin has none. A correction in shared code (`core/`, mostly) changes no script, so files would go on showing the old result as current: raise the version of every step it reaches as well, and where a wrong result is put right add an entry to `core/corrections.py`, which users read. `tests/test_helper_reach.py` fails until somebody has decided, and names the steps; `python scripts/helper_reach.py` renews its record. A new builtin also goes in one of the lists in `engine/check_steps.py`, which say what the check after an update may run, and gets a line in `core/node_words.py`: the everyday words it is found by ("vlookup" is Join). Never put those in the script, and never a word that isn't true of the node. One that does something outside the flow (sends, uploads, runs a command) needs a line in `engine/outline._sends`: whoever sets a time for the flow is told what it will do.
 - Optional `PARAMS` list of dicts with `name`, `type`, `default`, etc.
 - Optional port option `suggest` (inputs only): node type ids that usually feed the port. It ranks the palette a dropped wire opens (`core/wire_fit.py`) and picks the port the new node is wired by; it never limits wiring. Every style input names its style node — a new style consumer should too (`test_wire_fit.py` checks each id resolves).
 - `def run(ctx, **inputs) -> dict`: returns dict keyed by output port names
@@ -177,7 +199,10 @@ report pages have no scene or view. Report embeds (`![[Label]]`) are parsed
 in `core/report.py` (Qt-free) and resolved in `ui/report/render.py`; images
 are carried through Qt's markdown reader as tokens because it drops image
 syntax outright. The preview and the PDF share one QTextDocument, on
-purpose.
+purpose. Its HTML goes in by `settle.fill(document, html)`, never by
+`setHtml`, or numbers break in the middle on paper; and the pieces of a line
+are read with `ui/report/fragments.py`, because on an empty line Qt's own
+way never comes back.
 
 A report **page** resolves embeds by node label (`by_label`) because a page
 is a view outside the flow. A report **card** (`card: "report"`) resolves

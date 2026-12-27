@@ -610,7 +610,7 @@ class TestTwoRunsAtOnce:
         try:
             until = time.time() + 40
             folder = tmp_path / "user" / "watch_folder"
-            while not any('"claims"' in p.read_text()
+            while not any('"claims"' in text_of(p)
                           for p in folder.glob("[!.]*.json")):
                 assert time.time() < until and first.poll() is None
                 time.sleep(0.05)
@@ -628,6 +628,15 @@ class TestTwoRunsAtOnce:
             for process in filter(None, (first, second)):
                 process.communicate(timeout=40)
         assert flow.loaded() == ["a.csv"]
+
+
+def text_of(path):
+    """Nothing, while another process is putting a new one in its place, which
+    Windows lets nobody read."""
+    try:
+        return path.read_text()
+    except (FileNotFoundError, PermissionError):
+        return ""
 
 
 def test_it_waits_for_what_the_last_run_still_has_to_write_down(watch):

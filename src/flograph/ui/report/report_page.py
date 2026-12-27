@@ -27,6 +27,7 @@ from ..commands import (SetPageBodyCommand, SetPageCustomCssCommand,
                         SetPagePreviewModeCommand,
                         SetPagePreviewViewCommand, SetPageWebCommand)
 from .preview import PagedPreview
+from . import settle
 from .render import finish_body, render_report, stage_report
 from .web_preview import PREVIEW_PLOTLY, WebPreview
 
@@ -83,6 +84,8 @@ class ReportPage(QWidget):
     page_setup_requested = Signal(str)   # page_id
     #: Save as HTML… was clicked — the window owns the file dialog
     export_html_requested = Signal(str)   # page_id
+    #: Schedule… was clicked — the window has the schedules
+    schedule_requested = Signal(str)   # page_id
     #: a `page:` link was clicked in the preview — the window decides which
     #: page the words mean, as it does for a Note's
     page_link_clicked = Signal(str)   # the link, as written
@@ -102,6 +105,7 @@ class ReportPage(QWidget):
         self._loading = False
         self.problems: list[str] = []
         self.out_of_date: list[str] = []
+        self.advice: list[str] = []
         #: some node went out of date, or came back, since the last render
         self._freshness_moved = False
         #: drives animated images in the preview; rebuilt on every render
@@ -294,6 +298,13 @@ class ReportPage(QWidget):
         self._export_btn = QPushButton("Export PDF…")
         self._export_btn.clicked.connect(
             lambda: self.export_requested.emit(self.page_id))
+        self._schedule_btn = QToolButton()
+        self._schedule_btn.setText("Schedule…")
+        self._schedule_btn.setToolTip(
+            "Have the flow run by itself, and save this report each time")
+        self._schedule_btn.clicked.connect(
+            lambda: self.schedule_requested.emit(self.page_id))
+        self._schedule_btn.hide()       # see MainWindow.set_schedules_enabled
         # What is wrong with the page — the lint's finds as you type and the
         # render's — as one row under the editor that opens into a list
         # (problems_bar.py); it used to be an orange sentence up here.
@@ -328,6 +339,7 @@ class ReportPage(QWidget):
         toolbar.addWidget(self._web_btn)
         toolbar.addWidget(self._html_btn)
         toolbar.addWidget(self._export_btn)
+        toolbar.addWidget(self._schedule_btn)
 
         # the editors, and their problems under them
         self._editor_pane = QWidget()
@@ -663,6 +675,10 @@ class ReportPage(QWidget):
         if shiboken6.isValid(self):
             self._schedule_preview()
 
+    def set_schedule_shown(self, shown: bool) -> None:
+        """Schedules are off unless somebody turned them on."""
+        self._schedule_btn.setVisible(shown)
+
     def _schedule_preview(self) -> None:
         """Re-render soon — or, on a page nobody is looking at, once it is
         looked at. Every param typed into Properties lands here, for every
@@ -825,6 +841,7 @@ class ReportPage(QWidget):
             self._busy_bar.hide()
         self.problems = rendered.problems
         self.out_of_date = rendered.out_of_date
+        self.advice = [*rendered.unreadable, *rendered.advice]
         if mode == "web":
             from .html import report_html
             self._stop_animations()
@@ -842,6 +859,7 @@ class ReportPage(QWidget):
         self._stop_animations()
         self.preview.set_report(rendered.document, setup, page.title,
                                 pages=pages)
+        self.problems = [*self.problems, *settle.cut_off(rendered.document)]
         self._start_animations(rendered)
         # a re-render on every keystroke that jumped to the top would make
         # the preview useless while writing past the first screenful
@@ -1076,7 +1094,8 @@ class ReportPage(QWidget):
         linted = " ".join(d.message for d in self._lint["markdown"])
         lines = self.editor.toPlainText().split("\n")
         said = [(m, "warning") for m in self.out_of_date] + [
-            (m, "error") for m in self.problems]
+            (m, "error") for m in self.problems] + [
+            (m, "advice") for m in self.advice]
         for message, severity in dict.fromkeys(said):
             ref = _quoted(message)
             # the lint already marked this embed, at its line

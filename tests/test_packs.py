@@ -95,6 +95,16 @@ class TestDiscovery:
             "from_env": "env", "linked_a": "linked", "linked_b": "linked",
             "installed_one": "installed"}
 
+    def test_a_folder_named_from_here_is_found_from_elsewhere(
+            self, tmp_path, user_dir, monkeypatch):
+        """FLOGRAPH_PACKS=packs. The pack's lib is only read when a step asks
+        for it, and the program can be in another folder by then."""
+        root = make_pack(tmp_path / "packs", "from_here")
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv("FLOGRAPH_PACKS", "packs")
+        [pack], _errors = packs.discover(user_dir)
+        assert pack.root == root
+
     def test_duplicate_id_keeps_first_and_reports(self, tmp_path, user_dir):
         make_pack(packs.packs_dir(user_dir), "same")
         make_pack(tmp_path / "dev", "same", version="9.9")

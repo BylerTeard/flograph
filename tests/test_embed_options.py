@@ -295,7 +295,8 @@ class TestATableTakesThePipeOptions:
         rendered = table_render(tight + "\n\n![[t|fit]]\n", frame, 300)
         rows, _height, _room = table_shape(rendered, 300)
         assert rows == 14
-        assert any("not enough room" in p for p in rendered.problems)
+        assert any("not enough room" in said for said in rendered.advice)
+        assert rendered.problems == []      # or Save Report would not save it
 
     def test_fit_on_a_card_says_it_needs_a_page(self, frame):
         rendered = table_render("![[t|fit]]", frame, page_height=None)

@@ -47,6 +47,15 @@ The value is written in as text, so quote a string where the box expects
 one: `region == "${region}"`. A list (from a control that picks several)
 is written as a list: `region in ${regions}`.
 
+In a setting for a file or a folder, anything in the value that a name can't
+hold becomes a dash: on Windows, `out/${customer}.csv` with *Beta: West* is
+`Beta- West.csv`, both in the step that writes it and in one that reads it. Linux
+and macOS take a colon in a name, so there it stays. A full path at the start,
+such as `C:/data`, is left as it is, and so is a web address. A `/` in the value
+stays and stands for a folder: *Fjord A/S* is `S.csv` in a folder `Fjord A`. In a
+table wired into Run Flow it becomes a dash. Where a step reads, a `*` stays as
+well, for steps that take a pattern such as `2026-*`.
+
 **Between** publishes three names: `price_low`, `price_high`, and `price`
 as the pair `[low, high]`.
 
@@ -106,4 +115,9 @@ project like any other setting.
 node's declaration for that run only. A name published by an input control
 sets that control's value instead, as moving it would. A name the flow does not declare is
 **refused, not ignored** — a typo that silently ran the default would be
-worse than a stop. See [[Running Headless]].
+worse than a stop. A value that the step then changes, such as one past the end
+of a slider, stops the run as well. See [[Running Headless]].
+
+A [[Scheduled Flows|schedule]] can have values of its own for the variables of
+its flow. And a table wired into **Run Flow** sets the variables of another
+flow, row by row: see [[Running Headless#One run for each row|here]].

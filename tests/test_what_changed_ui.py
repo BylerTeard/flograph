@@ -6,8 +6,10 @@ one that is here. Tests about the process start a real one; what the window
 shows is tested with made-up findings.
 """
 import re
+import shutil
 import threading
 from dataclasses import asdict
+from pathlib import Path
 from unittest.mock import patch
 
 import psutil
@@ -567,6 +569,8 @@ def test_what_lies_beside_flograph_is_not_taken_for_python_s_own(
         (tmp_path / f"{name}.py").write_text("print 'Python 2'")
     (tmp_path / "flograph").mkdir()
     (tmp_path / "flograph" / "__init__.py").write_text("")
+    shutil.copy(Path(what_changed.flograph.__file__).with_name("__main__.py"),
+                tmp_path / "flograph")
     (tmp_path / "flograph" / "cli.py").write_text(
         "import enum, functools, json, sys, typing, uuid\n"
         "def main(): print(json.dumps({'argv': sys.argv[1:]}))\n")

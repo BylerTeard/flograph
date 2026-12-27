@@ -307,6 +307,9 @@ and re-runs the node if one has changed. It goes by the **param type**, so:
   should name that file in a `file_save`. flograph then knows the change is
   the node's own. Without one it can only go by how the code looks, and a
   node it misjudges writes again on every Run.
+- The file in a `file_save` is also the one that **Run ▸ Schedule…** (off until
+  it is turned on in the settings) names under *What it makes*. Of anything else your own code writes or sends it can
+  only say that it isn't listed.
 - A database, a web address or anything else flograph can't look at has no
   such check. Leave it to the user to re-run, or set `NODE["always_run"]`.
 

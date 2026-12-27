@@ -4,11 +4,15 @@ It shares Save Report's way to the window (engine.report_export), so only
 what differs is tested here: nothing is rendered, the embeds stay as
 written, and a failed embed does not stop the save.
 """
+import subprocess
+import sys
+
 import pytest
 
 from flograph.core import Graph, NodeInstance, parse_spec
+from flograph.core.container import FileInUse
 from flograph.core.graph import Page
-from flograph.engine import ExecutionEngine
+from flograph.engine import ExecutionEngine, report_export
 
 SAVE_MD = "flograph.io.save_report_markdown"
 BODY = "---\ntitle: Weekly\n---\n# Weekly\n\n![[Headline]]\n\nSee **this**.\n"
@@ -109,9 +113,57 @@ def test_errors_setting_is_hidden(registry):
     assert registry.get(SAVE_MD).param("if_errors").hidden
 
 
-def test_headless_says_why(qtbot, flow, tmp_path):
-    graph, _headline, saver = flow
+def test_the_old_text_stays_when_the_new_can_not_take_its_place(
+        qtbot, exporting, tmp_path, monkeypatch):
+    def in_use(part, target, patience):
+        raise FileInUse(13, "Permission denied", str(target))
+    monkeypatch.setattr(report_export, "replace_file", in_use)
+    graph, engine, _headline, saver = exporting
+    (tmp_path / "r.md").write_text("old")
     graph.set_param(saver.id, "path", str(tmp_path / "r.md"))
-    engine = ExecutionEngine(graph)
     assert not wait_run(qtbot, engine, engine.run_all)
-    assert "needs the flograph window" in saver.status_message
+    assert "If it is open in another program" in saver.status_message
+    assert [p.name for p in tmp_path.iterdir()] == ["r.md"]
+    assert (tmp_path / "r.md").read_text() == "old"
+
+
+#: A run of its own, since this process has long loaded all of Qt.
+NO_GUI = """
+import sys
+from PySide6.QtCore import QCoreApplication
+from flograph.core import Graph, NodeRegistry, Page
+from flograph.engine import ExecutionEngine, report_export
+app = QCoreApplication([])
+registry = NodeRegistry()
+registry.load_builtins()
+graph = Graph()
+graph.add_page(Page(id="r1", title="Weekly", kind="report", body="Søren ![[x]]"))
+report_export.register(report_export.markdown_exporter(graph))
+savers = [graph.add_node(registry.instantiate(name)) for name in (
+    "flograph.io.save_report_markdown", "flograph.io.save_report")]
+for saver in savers:
+    graph.set_param(saver.id, "page", "r1")
+    graph.set_param(saver.id, "path", sys.argv[1])
+engine = ExecutionEngine(graph)
+engine.run_finished.connect(app.quit)
+engine.run_all()
+app.exec()
+print([saver.status_message for saver in savers])
+print([name for name in ("PySide6.QtGui", "PySide6.QtWidgets",
+                         "flograph.ui") if name in sys.modules])
+"""
+
+
+def test_it_needs_no_window_and_no_graphics(tmp_path):
+    """A server without Qt's graphics libraries can save the text of a page.
+    A report that has to be drawn is refused there, and says why."""
+    result = subprocess.run(
+        [sys.executable, "-c", NO_GUI, str(tmp_path / "{page}")],
+        capture_output=True, text=True, encoding="utf-8", timeout=120)
+    assert result.returncode == 0, result.stderr
+    said, loaded = result.stdout.splitlines()[-2:]
+    assert "nothing here can draw a report" in said
+    assert loaded == "[]"
+    assert [p.name for p in tmp_path.iterdir()] == ["Weekly.md"]
+    assert (tmp_path / "Weekly.md").read_bytes() \
+        == "Søren ![[x]]".encode("utf-8")

@@ -60,6 +60,7 @@ FIELDS = (
     ("{pages}", "how many pages there are"),
     ("{title}", "the page's title"),
     ("{date}", "today's date"),
+    ("{read}", "when the data was read"),
 )
 
 
@@ -109,6 +110,10 @@ class PageSetup:
     #: What the first body page is numbered. The cover, when there is one,
     #: is never numbered and never counted — it is a cover, not page 1.
     first_page_number: int = 1
+
+    #: Whether the report ends with a line that says when its data was read,
+    #: on paper and as a web page. `{read}` in a field above says it instead.
+    data_read: bool = True
 
     # -------------------------------------------------------------- geometry
 
@@ -195,6 +200,7 @@ class PageSetup:
         self.cover = bool(self.cover)
         self.cover_date = bool(self.cover_date)
         self.bands_on_first_page = bool(self.bands_on_first_page)
+        self.data_read = bool(self.data_read)
         for name in ("margin_top", "margin_right",
                      "margin_bottom", "margin_left"):
             try:
@@ -217,7 +223,7 @@ class PageSetup:
 
 
 def expand(text: str, page: int, pages: int, title: str,
-           date: str) -> str:
+           date: str, read: str = "") -> str:
     """Replace the `{...}` fields in a header, footer or cover line.
 
     A plain string replace rather than str.format: the text is typed by a
@@ -230,21 +236,29 @@ def expand(text: str, page: int, pages: int, title: str,
     return (text.replace("{page}", str(page))
                 .replace("{pages}", str(pages))
                 .replace("{title}", title or "")
-                .replace("{date}", date or ""))
+                .replace("{date}", date or "")
+                .replace("{read}", read or "—"))
 
 
 def shows_date(setup: "PageSetup") -> bool:
-    """Whether today's date is on the page: on its cover, or in a band."""
+    """Whether today's date is on the page: on its cover, or in a band. When
+    the data was read is not one: it stays what it is tomorrow."""
     return (setup.cover and setup.cover_date) or any(
-        "{date}" in getattr(setup, f"{band}_{side}")
-        for band in ("header", "footer")
-        for side in ("left", "center", "right"))
+        "{date}" in text
+        for text in (*setup.header_fields(), *setup.footer_fields()))
+
+
+def shows_read(setup: "PageSetup") -> bool:
+    """Whether the paper says when the data was read, in a field."""
+    cover = (setup.cover_title, setup.cover_subtitle) if setup.cover else ()
+    return any("{read}" in text for text in (
+        *setup.header_fields(), *setup.footer_fields(), *cover))
 
 
 def today() -> str:
     """The date a report is exported, in the machine's own locale format."""
-    from datetime import date as _date
-    return _date.today().strftime("%d %B %Y")
+    from .clock import run_began
+    return run_began().strftime("%d %B %Y")
 
 
 def page_css(setup: PageSetup) -> str:

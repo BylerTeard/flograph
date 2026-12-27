@@ -94,6 +94,19 @@ class TestRegistry:
         assert window.action_toggle_panels.shortcut() == QKeySequence("Ctrl+Shift+H")
         assert window.action_save.shortcut() == QKeySequence("Ctrl+S")
 
+    def test_a_command_that_is_turned_off_holds_no_key(self, window):
+        """It has no row on the settings page to take the key from."""
+        shortcuts, key = window.shortcuts, QKeySequence("Ctrl+J")
+        window.set_schedules_enabled(True)
+        assert shortcuts.set_binding("schedule", key) is None
+        assert shortcuts.set_binding("align_left", key) == "Schedule…"
+        window.set_schedules_enabled(False)
+        assert shortcuts.set_binding("align_left", key) is None
+        # and there are no two on one key once it is back
+        window.set_schedules_enabled(True)
+        assert window.action_align_left.shortcut() == key
+        assert window.action_schedule.shortcut().isEmpty()
+
     def test_rebinding_a_command_to_its_own_key_is_not_a_clash(self, window):
         assert window.shortcuts.set_binding(
             "save", QKeySequence("Ctrl+S")) is None

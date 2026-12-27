@@ -20,7 +20,7 @@ import threading
 import time
 from collections import deque
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable, Mapping, NamedTuple, Optional
 
 from PySide6.QtCore import SIGNAL, QObject, QThreadPool, QTimer, Signal
@@ -36,8 +36,9 @@ from flograph.core.node import NodeInstance, NodeStatus
 from flograph.core.reportlinks import is_reader, report_problem, saves_anyway
 from flograph.core.varlinks import VariableError, uses_env, var_problem
 from flograph import sources
+from flograph.sources import runs_every_time
 
-from . import pressure, varsubst
+from . import data_read, pressure, varsubst
 from .cache import OutputCache
 from .cache_persistence import _made_here, _unmarked, can_be_compared
 from .cache_worker import CacheWarmRunnable, CacheWarmSignals
@@ -153,6 +154,23 @@ class _InFlight:
     wired_columns: list = field(default_factory=list)
 
 
+def _files_written(inflight: _InFlight, outputs: dict) -> list[str]:
+    """Where a step that has run says it wrote, as full paths: what it hands
+    on as `path`, since only it knows what date stands in the name of a
+    report, or else what its settings say. Its own code may have written
+    other files as well. Doesn't look at the disk."""
+    spec, reading = inflight.node.spec, inflight.reading
+    if reading is not None and reading.made:
+        return list(dict.fromkeys(reading.made))
+    if (not sources.writes_files(spec)
+            or spec.type_id == "flograph.io.watch_folder"):     # a list of its own
+        return []
+    said = ([outputs["path"]] if "path" in outputs
+            else reading.written if reading is not None else [])
+    return [os.path.abspath(os.path.expanduser(path)) for path in said
+            if isinstance(path, str) and path.strip()]
+
+
 @dataclass
 class SourceCheck:
     """What a look at the source files found before a run."""
@@ -160,6 +178,8 @@ class SourceCheck:
     changed: list[str] = field(default_factory=list)
     #: those of them whose files are the same, and only the date is not
     dated: list[str] = field(default_factory=list)
+    #: those of these that did only part of their work last time
+    in_part: list[str] = field(default_factory=list)
     #: those of them where nothing says so: they are run to be sure
     unsure: list[str] = field(default_factory=list)
     #: (node id, path) for a file that is not there; the last result stands
@@ -254,6 +274,8 @@ class _FileCheck:
                 found.changed.append(node_id)
                 if dated:
                     found.dated.append(node_id)
+                    if sources.in_part(record):
+                        found.in_part.append(node_id)
                 if state == sources.UNSURE:
                     found.unsure.append(node_id)
             else:
@@ -277,8 +299,7 @@ class _FileCheck:
         asks: dict = {}
         for _node_id, _node, record, _ran, _wired in self._ask:
             for read in sources.outside(record):
-                asks.setdefault(repr(sorted(
-                    (k, v) for k, v in read.items() if k != "sig")), read)
+                asks.setdefault(sources.question(read), read)
         if len(asks) < 2:
             return
         waiting = deque(asks.values())
@@ -608,17 +629,6 @@ class RunFlags:
         return bool(node and node.manual) or node_id in self.held
 
 
-def runs_every_time(node: NodeInstance) -> bool:
-    """Whether this node is to run on every Run, changed or not: its script
-    says so, or it offers an "always run" tick box and that is ticked (Run
-    Flow's "Always run child")."""
-    if node.spec.always_run:
-        return True
-    box = node.spec.param("always_run")
-    return (box is not None and box.type == "bool"
-            and bool(node.params.get("always_run")))
-
-
 # Builtins that give the same answer whenever they are asked, so running one
 # only because its result could not be saved is no reason to run what is below
 # it. LLM Config above all: with its key in the .env file it is never saved, so
@@ -886,6 +896,9 @@ class ExecutionEngine(QObject):
     node_started = Signal(str, int, int)
     node_progress = Signal(str, float)     # node_id, fraction 0..1
     run_recorded = Signal(object)          # RunRecord — a finished run's cost
+    # NodeRun — one step's turn is over, however it went. After node_succeeded
+    # and before node_failed, with how long it took and what it wrote.
+    node_closed = Signal(object)
     # The set of nodes with a reactive re-run queued has changed. Views paint
     # from it (see request_run / is_requested), so it has to say when it moves.
     request_changed = Signal()
@@ -975,6 +988,12 @@ class ExecutionEngine(QObject):
         self._unconfirmed: dict[str, list] = {}
         # (node_id, what went wrong) for the ones that could not be told
         self._confirm_words: deque[tuple[str, str]] = deque()
+        # Two for `rows_run`, which runs a flow for one row of a table after
+        # another. While there are more to come, nothing is confirmed. And a
+        # step that is about to start, with its settings filled in, is asked
+        # about here: what comes back is why it must not, or "".
+        self.more_to_come = False
+        self.objection: "Optional[Callable[[NodeInstance, dict], str]]" = None
         # The run flags of the plan in flight, and whether a frame has been
         # changed since they were taken. See _can_be_read and _stood_aside.
         self._flags_now: Optional[RunFlags] = None
@@ -1177,6 +1196,8 @@ class ExecutionEngine(QObject):
         of, because it may be about to read that file again: a new table for
         the one chart that needs it, beside charts still drawn from the old.
         """
+        if reactive and self.more_to_come:
+            return []           # these runs all go by what the first one read
         graph = self.graph
         nodes = graph.nodes
         # in the order they were made, which is how a message will name them
@@ -1654,6 +1675,10 @@ class ExecutionEngine(QObject):
             _aimed_at(targets, asked) & nodes.keys())
         why = NothingToRun(aimed=[nid for nid in nodes if nid in aimed],
                            missing=list(check.missing))
+        # one from before an update is only there to be looked at
+        made = {nid: when for nid, when
+                in data_read.made_at(self.graph, self.cache).items()
+                if self.cache.has(nid)}
         read_at = []
         for nid in considered:
             node = nodes[nid]
@@ -1672,16 +1697,11 @@ class ExecutionEngine(QObject):
             if (node.dirty and not node.frozen
                     and (nid in blocked or nid in held)):
                 why.up_to_date = False
-            record = self.cache.reads.get(nid)
-            if sources.files(record):
-                read_at.append(record["when"])
-            elif (node.spec.category in ("IO", "Connect")
-                    and not sources.reads_nothing(node.spec)
-                    and not any(True for _ in self.graph.predecessors(nid))):
-                # a database or a web address: nothing can say whether it has
-                # changed, so when it was read is the one thing to tell
-                if self.cache.has(nid):
-                    read_at.append(self.cache.get(nid).timestamp)
+            # Nothing can say whether a database or a web address has changed,
+            # so when it was read is the one thing to tell.
+            at = data_read.read_at(self.graph, nid, self.cache.reads, made)
+            if at is not None and at < float("inf"):
+                read_at.append(at)
         why.last_read = min(read_at) if read_at else None
         return why
 
@@ -2663,6 +2683,9 @@ class ExecutionEngine(QObject):
             return f"not configured: {exc}"
         except NoValue:
             return "upstream result could not be read"
+        if self.objection is not None and (
+                problem := self.objection(node, params)):
+            return problem
         inflight = _InFlight(node_id=node_id, changes=node.changes, node=node)
         for name, (src_node, src_port, value) in came_from.items():
             guarded = inputs[name]
@@ -2834,7 +2857,7 @@ class ExecutionEngine(QObject):
                     self._hold(node_id)
                     if self._on_trial:
                         self._drawn_from_newer(node_id)
-                self._close_node_run(inflight, "ok", wall_time)
+                self._close_node_run(inflight, "ok", wall_time, outputs)
             except Exception as exc:
                 # The body ran; keeping what it returned is what failed. Its
                 # light would otherwise stay blue with nothing to say why.
@@ -2938,7 +2961,7 @@ class ExecutionEngine(QObject):
         On a thread of its own, because telling them means looking at the
         folder they watch, and that may be on a drive that has gone away.
         """
-        if not self._unconfirmed:
+        if not self._unconfirmed or self.more_to_come:
             return
         flags = self.run_flags()
         jobs = []
@@ -2963,6 +2986,20 @@ class ExecutionEngine(QObject):
 
         sources.confirm(jobs, report).wait(CHECK_PATIENCE_S)
         self._on_confirm_failed()       # before the run is called over
+
+    def no_more_to_come(self, ok: bool) -> None:
+        """That was the last of the runs that belong together. If something
+        went wrong in one of them (not `ok`), what they used up is there again
+        for the next."""
+        self.more_to_come = False
+        if ok:
+            self._confirm()
+            return
+        sources.confirm([(node_id, call) for node_id, calls in
+                         self._unconfirmed.items()
+                         for call in sources.give_up(calls)],
+                        lambda *_said: None)
+        self._unconfirmed.clear()
 
     def _on_confirm_failed(self) -> None:
         while self._confirm_words:
@@ -3106,6 +3143,16 @@ class ExecutionEngine(QObject):
         if self.sampling_enabled:
             self._sample_timer.start()
 
+    def so_far(self) -> "Optional[tuple[RunRecord, frozenset]]":
+        """The record of the run in flight as it stands, and the steps it has
+        yet to get through. None between runs."""
+        if self._record is None:
+            return None
+        record = replace(
+            self._record, ok=not self._had_failure,
+            wall_time=time.perf_counter() - self._run_started)
+        return record, frozenset(self._pending).union(self._running)
+
     def _open_node_run(self, node_id: str) -> "Optional[NodeRun]":
         if self._record is None:
             return None
@@ -3131,7 +3178,8 @@ class ExecutionEngine(QObject):
         return run
 
     def _close_node_run(self, inflight: "Optional[_InFlight]", outcome: str,
-                        wall_time: "Optional[float]") -> None:
+                        wall_time: "Optional[float]",
+                        outputs: "Optional[dict]" = None) -> None:
         run = inflight.run if inflight is not None else None
         if run is None or self._record is None:
             return
@@ -3149,7 +3197,13 @@ class ExecutionEngine(QObject):
             first = next(iter(entry.outputs), None)
             if first is not None:
                 run.summary = entry.summary(first)
+        if outputs is not None:
+            run.wrote = _files_written(inflight, outputs)
+            if inflight.reading is not None:
+                run.reports_for = inflight.reading.reports_for
+                run.no_report_for = inflight.reading.no_report_for
         self._record.nodes.append(run)
+        self.node_closed.emit(run)
 
     def _close_record(self) -> None:
         record = self._record

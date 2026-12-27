@@ -3,7 +3,9 @@
 QPdfWriter rather than the web engine: the preview is already a
 QTextDocument, and printing that same document is what makes the PDF match
 what was on screen. It is also synchronous, which means an export either
-worked or raised by the time the call returns — no callback to lose.
+worked or raised by the time the call returns — no callback to lose. It
+writes into memory: whether the disk took all of it is something Qt does not
+say, and Python does.
 
 The document is painted page by page rather than handed to
 `QTextDocument.print_`, because print_ owns the whole sheet and leaves no
@@ -17,15 +19,19 @@ Qt's vocabulary; the conversion happens here and nowhere else.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import Optional
 
-from PySide6.QtCore import QMarginsF, QRectF, QSizeF, Qt
+from PySide6.QtCore import QBuffer, QMarginsF, QRectF, QSizeF, Qt
 from PySide6.QtGui import (QFont, QPageLayout, QPageSize, QPainter, QPalette,
                            QPdfWriter, QTextDocument)
 
 from flograph.core.page_setup import (BAND_FONT_SIZE, BAND_HEIGHT,
                                       MM_PER_POINT, PAGE_SIZES, PageSetup,
                                       expand, today)
+from flograph.engine.report_export import put_in_place
+from flograph.ui.report import settle
+from flograph.ui.report.fragments import fragments
 
 # 72, i.e. one device unit per point — NOT a quality setting.
 #
@@ -136,10 +142,23 @@ def body_rect(printable: QRectF, setup: PageSetup) -> QRectF:
                   max(1.0, printable.height() - top - bottom))
 
 
+#: What a rendered report's document has under this name is `{read}`, when its
+#: data was read. With the document, as whoever prints one has nothing else.
+READ_PROPERTY = "flograph_data_read"
+
+#: What the line that says so at the end of a report goes by in its document.
+READ_ANCHOR = "flograph-data-read"
+
+#: Where it goes under a page that is full, in points: this far into the
+#: margin, with this much white left below it, as printers can't reach the edge.
+LINE_BELOW, WHITE_BELOW = 3.0, 14.0
+
+
 def _draw_band(painter: QPainter, rect: QRectF, fields: tuple,
-               page: int, pages: int, title: str, date: str) -> None:
+               page: int, pages: int, title: str, date: str,
+               read: str = "") -> None:
     """One running header or footer: left, centre and right in one line."""
-    left, center, right = (expand(f, page, pages, title, date)
+    left, center, right = (expand(f, page, pages, title, date, read)
                            for f in fields)
     if not any((left, center, right)):
         return
@@ -156,7 +175,7 @@ def _draw_band(painter: QPainter, rect: QRectF, fields: tuple,
 
 
 def _draw_cover(painter: QPainter, printable: QRectF, setup: PageSetup,
-                title: str, date: str) -> None:
+                title: str, date: str, read: str = "") -> None:
     """The cover: a title, an optional line under it, an optional date.
 
     Not part of the markdown, on purpose — a cover written into the body
@@ -171,7 +190,7 @@ def _draw_cover(painter: QPainter, printable: QRectF, setup: PageSetup,
     font.setPointSizeF(COVER_TITLE_PT)
     font.setBold(True)
     painter.setFont(font)
-    heading = expand(setup.cover_title, 0, 0, title, date) or title
+    heading = expand(setup.cover_title, 0, 0, title, date, read) or title
     box = QRectF(printable.left(), y, printable.width(), COVER_TITLE_PT * 2.2)
     painter.drawText(box, int(Qt.AlignHCenter | Qt.AlignTop), heading)
     y += COVER_TITLE_PT * 2.2
@@ -185,7 +204,7 @@ def _draw_cover(painter: QPainter, printable: QRectF, setup: PageSetup,
                      COVER_SUBTITLE_PT * 2.2)
         painter.drawText(
             box, int(Qt.AlignHCenter | Qt.AlignTop),
-            expand(setup.cover_subtitle, 0, 0, title, date))
+            expand(setup.cover_subtitle, 0, 0, title, date, read))
         y += COVER_SUBTITLE_PT * 2.2
 
     if setup.cover_date:
@@ -239,39 +258,104 @@ def paint_body(painter: QPainter, layout, context, body: QRectF,
     painter.restore()
 
 
+def body_pages(document: QTextDocument, setup: PageSetup) -> int:
+    """How many pages a document that has been laid out takes. The line that
+    says when its data was read is no reason for one more: where it would
+    stand on that alone, it goes in the margin under the last page instead
+    (`paint_line_below`)."""
+    pages = max(1, document.pageCount())
+    line = document.lastBlock()
+    words = next(fragments(line), None)
+    if pages == 1 or words is None or READ_ANCHOR not in (
+            words.charFormat().anchorNames()):
+        return pages
+    room = setup.margin_bottom / MM_PER_POINT - LINE_BELOW - WHITE_BELOW
+    rect = document.documentLayout().blockBoundingRect(line)
+    page_top = (pages - 1) * document.pageSize().height()
+    alone = rect.top() - page_top <= line.blockFormat().topMargin()
+    return pages - 1 if alone and rect.height() <= room else pages
+
+
+def paint_line_below(painter: QPainter, document: QTextDocument, context,
+                     printable: QRectF) -> None:
+    """The last line of the document, under the page it had no room on."""
+    layout = document.documentLayout()
+    context.clip = layout.blockBoundingRect(document.lastBlock())
+    painter.save()
+    painter.translate(printable.left(),
+                      printable.bottom() + LINE_BELOW - context.clip.top())
+    layout.draw(painter, context)
+    painter.restore()
+
+
 def paint_furniture(painter: QPainter, printable: QRectF, setup: PageSetup,
-                    number: int, pages: int, title: str, date: str) -> None:
+                    number: int, pages: int, title: str, date: str,
+                    read: str = "") -> None:
     """The running header and footer for one page."""
     if setup.has_header():
         _draw_band(painter,
                    QRectF(printable.left(), printable.top(),
                           printable.width(), BAND_HEIGHT),
-                   setup.header_fields(), number, pages, title, date)
+                   setup.header_fields(), number, pages, title, date, read)
     if setup.has_footer():
         _draw_band(painter,
                    QRectF(printable.left(), printable.bottom() - BAND_HEIGHT,
                           printable.width(), BAND_HEIGHT),
-                   setup.footer_fields(), number, pages, title, date)
+                   setup.footer_fields(), number, pages, title, date, read)
 
 
 def paint_cover(painter: QPainter, printable: QRectF, setup: PageSetup,
-                title: str, date: str) -> None:
-    _draw_cover(painter, printable, setup, title, date)
+                title: str, date: str, read: str = "") -> None:
+    _draw_cover(painter, printable, setup, title, date, read)
+
+
+@contextmanager
+def _laid_out_copy(document: QTextDocument, body: QRectF):
+    """A copy of `document` laid out on pages of this size, so that the one
+    on show isn't laid out again underneath the user.
+
+    Qt leaves a copy to whoever asked for it, and Python doesn't take it: it
+    stayed until flograph closed, about 12 MB for a page with one chart.
+    """
+    copy = document.clone()
+    try:
+        copy.setPageSize(QSizeF(body.width(), body.height()))
+        settle.mend(copy)
+        yield copy
+    finally:
+        copy.deleteLater()
 
 
 def page_count(document: QTextDocument, setup: PageSetup) -> int:
     """How many *body* pages this document makes on this paper — a cover,
     if there is one, is not one of them."""
     body = body_rect(printable_points(setup), setup)
-    copy = document.clone()
-    copy.setPageSize(QSizeF(body.width(), body.height()))
-    return max(1, copy.pageCount())
+    with _laid_out_copy(document, body) as copy:
+        return body_pages(copy, setup)
+
+
+#: How long the window waits for a program that has the old file open. A virus
+#: scanner is done by then, and a reader may keep it all day.
+WINDOW_PATIENCE_S = 0.5
 
 
 def export_pdf(document: QTextDocument, path: str, title: str = "",
                landscape: Optional[bool] = None,
-               setup: Optional[PageSetup] = None) -> str:
-    """Write `document` to `path` as a PDF and return the path.
+               setup: Optional[PageSetup] = None,
+               problems: Optional[list] = None) -> str:
+    """Write `document` to `path` as a PDF and return the path. A file that
+    is there already stays whole until the new one is finished."""
+    put_in_place(path, pdf_bytes(document, title, landscape, setup, problems),
+                 patience=WINDOW_PATIENCE_S)
+    return path
+
+
+def pdf_bytes(document: QTextDocument, title: str = "",
+              landscape: Optional[bool] = None,
+              setup: Optional[PageSetup] = None,
+              problems: Optional[list] = None) -> bytes:
+    """`document` as a PDF. What didn't fit on its paper is added to
+    `problems`.
 
     The document is laid out to the *body* rect first: a QTextDocument
     keeps whatever text width it was last given, so printing one sized for
@@ -279,12 +363,11 @@ def export_pdf(document: QTextDocument, path: str, title: str = "",
     push tables off the page. Setting the page size is also what gives Qt
     something to paginate against — `pageCount()` is meaningless until it
     knows how tall a page is.
-
-    A clone is printed so the live preview isn't re-flowed underneath the
-    user by the act of exporting.
     """
     setup = setup or PageSetup()
-    writer = QPdfWriter(path)
+    buffer = QBuffer()
+    buffer.open(QBuffer.WriteOnly)
+    writer = QPdfWriter(buffer)
     writer.setResolution(RESOLUTION)
     writer.setPageLayout(page_layout(setup, landscape))
     if title:
@@ -299,30 +382,32 @@ def export_pdf(document: QTextDocument, path: str, title: str = "",
         writer.pageLayout().paintRectPixels(RESOLUTION).width(),
         writer.pageLayout().paintRectPixels(RESOLUTION).height())
     body = body_rect(printable, setup)
-    copy = document.clone()
-    copy.setPageSize(QSizeF(body.width(), body.height()))
-
-    date = today()
-    layout = copy.documentLayout()
+    date, read = today(), document.property(READ_PROPERTY) or ""
     context = paint_context()
 
     painter = QPainter()
     if not painter.begin(writer):
-        raise OSError(f"could not open {path} for writing")
-    try:
-        pages = max(1, copy.pageCount())
-        if setup.cover:
-            paint_cover(painter, printable, setup, title, date)
-            writer.newPage()
-        for index in range(pages):
-            if index:
+        raise OSError("could not start the PDF")
+    with _laid_out_copy(document, body) as copy:
+        try:
+            layout = copy.documentLayout()
+            pages = body_pages(copy, setup)
+            if problems is not None:
+                problems += settle.cut_off(copy)
+            if setup.cover:
+                paint_cover(painter, printable, setup, title, date, read)
                 writer.newPage()
-            paint_body(painter, layout, context, body, index)
-            if index == 0 and not setup.bands_on_first_page:
-                continue
-            paint_furniture(painter, printable, setup,
-                            setup.first_page_number + index, pages,
-                            title, date)
-    finally:
-        painter.end()
-    return path
+            for index in range(pages):
+                if index:
+                    writer.newPage()
+                paint_body(painter, layout, context, body, index)
+                if index == pages - 1 and copy.pageCount() > pages:
+                    paint_line_below(painter, copy, context, printable)
+                if index == 0 and not setup.bands_on_first_page:
+                    continue
+                paint_furniture(painter, printable, setup,
+                                setup.first_page_number + index, pages,
+                                title, date, read)
+        finally:
+            painter.end()
+    return bytes(buffer.data())

@@ -62,10 +62,11 @@ through one node: pick the **Format** (or leave it *auto*) and the **Engine**
 (*polars* parses in Rust and releases the GIL, so several readers genuinely
 run at once). The single-format Read nodes are still there, as are Write
 CSV/Excel/Parquet/JSON/SQLite and **Write Text**, and **Save Report** writes
-a report page to HTML or PDF whenever the flow runs. **Write Parquet** with
-**Partition by** filled in makes a folder for each value, such as each month;
-a run replaces the folders for the values in its table and leaves the others
-as they are. **Write Icon** turns any
+a report page to HTML or PDF whenever the flow runs, by itself too if you
+[[Scheduled Flows|schedule]] it. **Write Parquet** with **Partition by**
+filled in makes a folder for each value, such as each month; a run replaces
+the folders for the values in its table and leaves the others as they are.
+**Write Icon** turns any
 picture into a Windows .ico with every size from 16 to 256 pixels. **Read … (Folder)** reads a
 directory as one stacked table; **Watch Folder** hands on only the files
 that arrived since its last run, and can wait for one to turn up (a file
@@ -212,7 +213,9 @@ example 43.
 
 **Scripting** — Python Script, **Run Flow** and **Flow Output** for running a
 child project and returning a named value (again whenever the child, or a file
-it read, has changed), plus Node Template and Control
+it read, has changed) or for running it once for each row of a table, such as
+[[Running Headless#One run for each row|one report for each customer]] (examples
+46 and 47), plus Node Template and Control
 Template to fork when writing your own.
 
 ## Every node is Python

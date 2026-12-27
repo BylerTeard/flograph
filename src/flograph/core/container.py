@@ -161,11 +161,17 @@ def _helper_file(path: Path) -> Path:
 
 def _clear_leftovers(path: Path) -> None:
     """Remove the helper files that crashed saves of this project left, the
-    one name older versions used for theirs included. Best effort.
+    one name older versions used for theirs included."""
+    clear_leftovers(path, re.compile(
+        re.escape(path.name) + r"(\.~[0-9a-f]{10})?\.tmp"))
 
-    Their age is told from the project file, which has just been written into
-    the same folder. This PC's own clock may be wrong."""
-    ours = re.compile(re.escape(path.name) + r"(\.~[0-9a-f]{10})?\.tmp")
+
+def clear_leftovers(path: Path, ours: re.Pattern[str]) -> None:
+    """Remove the files with a name of `ours` beside `path` that a crash left
+    there. Best effort.
+
+    Their age is told from `path`, which has just been written into the same
+    folder. This PC's own clock may be wrong."""
     try:
         before = path.stat().st_mtime - LEFTOVER_AGE_S
         with os.scandir(path.parent) as entries:

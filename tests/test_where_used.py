@@ -118,6 +118,22 @@ class TestAnEmbedOnAReportPage:
 
         assert uses_of(graph, chart.id) == []
 
+    def test_a_columns_block_is_part_of_the_page(self, graph, registry):
+        """It is written like code and is not: what is in it is shown, and
+        an example inside a column is still one."""
+        chart = node(graph, registry, "Revenue")
+        example = node(graph, registry, "Example")
+        body = ("Words.\n\n```columns 2 1\n![[Revenue]]\n---\n"
+                "Write `![[Example]]`.\n~~~\n![[Example]]\n~~~\n```\n\n"
+                "```\n![[Example]]\n```\n\n![[Revenue]]\n")
+        graph.add_page(Page(id="p1", title="Monthly", kind="report",
+                            body=body))
+
+        (use,) = uses_of(graph, chart.id)
+        assert use.times == 2
+        assert body[use.at:].startswith("![[Revenue]]\n---")
+        assert uses_of(graph, example.id) == []
+
     def test_the_match_ignores_case_the_way_the_page_does(self, graph,
                                                           registry):
         chart = node(graph, registry, "Revenue")

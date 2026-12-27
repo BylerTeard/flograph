@@ -52,7 +52,7 @@ def resolve(graph, node_id: str, cache) -> tuple[dict[str, Any],
     node = graph.nodes[node_id]
     values = available(graph, node_id, cache)
     env = graph.env if uses_env(node) else None
-    params = substitute_params(node, values, env)
+    params = substitute_params(node, values, env, graph.row_variables)
     # Read-only structurally, not by promise: nodes run on pool threads, and
     # a shared mutable store there would make a re-run depend on what ran
     # beside it. Variables are something a flow declares, not something a

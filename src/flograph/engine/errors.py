@@ -247,6 +247,11 @@ def _about_a_file(exc: OSError) -> Optional[ValueError]:
     return None
 
 
+def file_words(exc: OSError) -> str:
+    """Why a file could not be read or written, for a message box."""
+    return str(_about_a_file(exc) or exc)
+
+
 def _no_such_column(exc: KeyError,
                     inputs: Mapping[str, Any]) -> Optional[ValueError]:
     """pandas says no more than the name of a column that isn't there. Which

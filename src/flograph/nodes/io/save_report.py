@@ -20,10 +20,15 @@ unless **If the report has errors** says to save anyway.
     {datetime}   both
 
 so `reports/{page} {date}.pdf` keeps one file a day. `${name}` flow
-variables work here too. Leave off the extension and the format's is added.
+variables work here too: `reports/${customer}`. What a file name can't hold,
+on Windows the colon in `Beta: West`, becomes a dash. An ending that you type
+is kept, such as `.php`. Without one, or where a value ends the name, the
+format's own is added. The node's log says the name it used.
 
 **If the file exists**: Overwrite it, Add a number (`report (2).html`), or
-Fail — which stops before anything is drawn.
+Fail — which stops before anything is drawn. The old report stays whole until
+the new one is finished. If another program has it open, the node says so and
+leaves it as it is.
 
 **If the report has errors**: Don't save (the default) fails the node
 when anything the page embeds failed, is out of date, or cannot be found or
@@ -36,13 +41,12 @@ for either format, so a PDF run can still hand the web version on. With it
 ticked, **Save to** may be left empty to produce the HTML without writing a
 file at all.
 
-Reports are drawn by the flograph window, so a headless run (`flograph run`)
-cannot save one; the node fails there and says so.
+A run without the window (`flograph run`) saves the same file.
 """
 NODE = {
     "label": "Save Report",
     "category": "IO",
-    "version": "1.0",
+    "version": "1.1",
     "reads_report": "page",
     "inputs": [],
     "outputs": [("path", "string"), ("html", "string")],
@@ -77,6 +81,10 @@ def run(ctx):
                     p.get("if_errors") == "Save anyway")
     for problem in dict.fromkeys(result.problems):
         ctx.log(f"warning: {problem}")
+    for line in result.advice:
+        ctx.log(line)
+    for line in result.unreadable:
+        ctx.lost(line)
     if result.path:
         ctx.log(f"saved {result.path}")
     return {"path": result.path, "html": result.html if want_html else ""}

@@ -20,14 +20,15 @@ what you see really is what you get.
 """
 from __future__ import annotations
 
+import functools
 import re
 import sys
 from dataclasses import dataclass, field
 from typing import Optional
 
 from PySide6.QtCore import QRectF, Qt, QUrl
-from PySide6.QtGui import (QImage, QImageReader, QPainter, QPainterPath,
-                           QTextDocument)
+from PySide6.QtGui import (QGuiApplication, QImage, QImageReader, QPainter,
+                           QPainterPath, QTextDocument)
 
 # parse_aspect lives in core: a dashboard tile's shape is stated in the same
 # words as a `ratio=` here, and two readers of "16:9" would drift. Imported
@@ -35,6 +36,7 @@ from PySide6.QtGui import (QImage, QImageReader, QPainter, QPainterPath,
 from flograph.core import app_facts, dates, perf
 from flograph.core.aspect import parse_aspect
 from flograph.core.app_facts import fact_name
+from flograph.core.page_setup import PageSetup, shows_read
 from flograph.core.report import (IMAGE_TOKEN, IMAGE_TOKEN_URL,
                                   PAGEBREAK_TOKEN, app_only_lines,
                                   button_href, escape_markdown,
@@ -43,8 +45,13 @@ from flograph.core.report import (IMAGE_TOKEN, IMAGE_TOKEN_URL,
                                   mark_page_breaks, missing_embed,
                                   nodes_labelled, replace_columns,
                                   replace_embeds, unrun_embed)
+from flograph.engine import data_read
+from flograph.engine.data_read import DataRead
 from flograph.ui.emoji_font import with_emoji
 from flograph.ui.stopped import STOPPED, WHERE, matter, stopped_step
+
+from . import settle
+from .export import READ_ANCHOR, READ_PROPERTY
 
 # Default rendered width of an embedded figure, in points: the printable
 # width of A4 portrait at the margins export.py uses (210mm - 2x15mm).
@@ -75,6 +82,11 @@ FIGURE_WIDTH = 510
 #: with the card's own light text on it, which is what "the headers are
 #: not readable" was. Those two callers pass their own tone instead.
 PAPER_HEADER = "#eeeeee"
+
+#: A link on white paper. Qt gives one the link colour of the application: of
+#: flograph's theme, and of Windows when no window is open, both of them pale
+#: where they are dark.
+PAPER_LINK = "#0b57d0"
 
 
 def staged_css(header_fill: str = PAPER_HEADER) -> str:
@@ -157,6 +169,8 @@ class _TablePlacement:
     font_pt: "float | None"
     height: "float | None"     # the `height=` budget, in points
     fit: bool
+    number: int = 0            # which of the page's tables it is
+    room: float = FIGURE_WIDTH  # the width there is where it stands
 
 
 @dataclass
@@ -169,6 +183,13 @@ class RenderedReport:
     #: be brought up to date. The page says so beside each one; an export
     #: warns, and Save Report does not save.
     out_of_date: list[str] = field(default_factory=list)
+    #: what would make the page read better: a table too wide for its paper.
+    #: Nothing is missing or wrong, so it stops nothing; the page's own list
+    #: of problems says it, and the log of Save Report.
+    advice: list[str] = field(default_factory=list)
+    #: the same of a table in letters too small to read, which Save Report
+    #: says louder
+    unreadable: list[str] = field(default_factory=list)
     #: image index -> the encoded bytes of an animation, for whoever is
     #: showing this on screen to play (see ui/report/animate.py). Empty when
     #: rendering for print, paper having no way to animate.
@@ -198,6 +219,10 @@ class RenderedReport:
     #: Only when rendered `live`: (marker, "90%") per table given a
     #: percentage width — see html.size_tables.
     table_widths: list = field(default_factory=list)
+    #: The line that says when the data was read, for the web page to end
+    #: with; "" for none. The document ends with it as well, unless a header,
+    #: footer or cover says it, which only paper has.
+    read_line: str = ""
 
 
 #: Space between charts in a multi-column stack, in points.
@@ -229,6 +254,34 @@ def print_scale(figure, image_width: int) -> float:
         return 1.0
     wanted = image_width / 72.0 * PRINT_DPI
     return max(1.0, min(MAX_IMAGE_SCALE, wanted / natural))
+
+
+#: A Show Plot, and what its card keeps for itself beside the chart, in the
+#: card's own pixels: the title and the grip, and inside those a border and
+#: the row of buttons.
+SHOW_PLOT = "flograph.viz.show_plot"
+PLOT_CARD_BARS = 40
+PLOT_CARD_BORDER, PLOT_CARD_BUTTONS = 4, 45
+
+
+def plot_size(node) -> "tuple[int, int] | None":
+    """How many pixels wide and high a Show Plot's chart is on its card, by
+    the card's Width, Height and Scale. None for any other step.
+
+    A card or a tile that shows a figure leaves it at its own size, so the one
+    in a report had the shape of whichever had shown it last, and in a run
+    without a window that of none.
+    """
+    if node is None or node.type_id != SHOW_PLOT:
+        return None
+    width, height, scale = (
+        _card_dimension(node.params.get(name), fallback)
+        for name, fallback in (("width", 420), ("height", 320),
+                               ("scale", 100)))
+    zoom = scale / 100
+    return (max(100, round(width / zoom) - PLOT_CARD_BORDER),
+            max(100, round((height - PLOT_CARD_BARS) / zoom)
+                - PLOT_CARD_BORDER - PLOT_CARD_BUTTONS))
 
 
 def round_corners(image: QImage, radius_pt: float,
@@ -270,8 +323,9 @@ def round_corners(image: QImage, radius_pt: float,
     return out
 
 
-def _as_image(value, scale: float = 1.0) -> "QImage | None":
-    """A matplotlib Figure rendered to a QImage, or None for anything else.
+def _as_image(value, scale: float = 1.0) -> "QImage | str | None":
+    """A matplotlib Figure rendered to a QImage, or a warning block if it
+    cannot be, or None for anything else.
 
     Imported lazily and defensively: matplotlib is an optional extra, and a
     report that mentions a chart must not fail to open on a machine without
@@ -296,8 +350,13 @@ def _as_image(value, scale: float = 1.0) -> "QImage | None":
                           QImage.Format_RGBA8888).copy()
         finally:
             value.set_dpi(original)
-    except Exception:
-        return None
+    except Exception as exc:
+        said = str(exc).strip() or type(exc).__name__
+        why = ("Matplotlib takes what is between two $ signs, in a title or "
+               "a label, for a formula. Write \\\\$ where you mean a dollar "
+               "sign." if re.search(r"Parse\w*Exception", said) else
+               f"Matplotlib says: {escape_markdown(said.splitlines()[-1])}")
+        return f"> **⚠ This chart could not be drawn** — {why}"
 
 
 def _as_payload_image(value) -> "QImage | None":
@@ -696,6 +755,15 @@ def report_body(node) -> "str | None":
     return str(node.params.get("text", "") or "")
 
 
+def _filled_body(node, cache) -> "str | None":
+    """`report_body`, with its ${variables} as the card's own step has filled
+    them in. As it is written until that has run."""
+    body = report_body(node)
+    if not body or "${" not in body or cache is None or node.dirty:
+        return body
+    return cache.outputs_for(node.id).get("text", body)
+
+
 def nested_by_label(graph, cache):
     """For a page: when an embed names a report *card*, hand back what it
     takes to render that card here — its body, and the lookups that resolve
@@ -712,7 +780,7 @@ def nested_by_label(graph, cache):
         matches = _labelled(graph, ref)
         if len(matches) != 1:
             return None            # missing or ambiguous: by_label complains
-        body = report_body(matches[0])
+        body = _filled_body(matches[0], cache)
         if body is None:
             return None
         node_id = matches[0].id
@@ -738,7 +806,7 @@ def nested_by_wired_input(graph, cache, node_id: str):
         else:
             matches = _labelled(graph, ref)
             source = matches[0] if len(matches) == 1 else None
-        body = report_body(source)
+        body = _filled_body(source, cache)
         if body is None:
             return None
         return (body, by_wired_input(graph, cache, source.id),
@@ -855,8 +923,12 @@ class _Resolver:
                  image_width: int = FIGURE_WIDTH, source=None,
                  nested=None, page_height: "float | None" = None,
                  cache=None, live: bool = False,
-                 in_app: bool = False, graph=None) -> None:
+                 in_app: bool = False, graph=None, read=DataRead) -> None:
         self._lookup = lookup
+        # () -> when what is on this page was read (engine.data_read), and
+        # whether the text says it, so that the page needn't end with it
+        self._read = read
+        self.says_read = False
         # for `![[flograph.…]]` — what a report can say about the app
         # itself (core.app_facts); None answers from nothing but the clock
         self._graph = graph
@@ -944,12 +1016,15 @@ class _Resolver:
         #: each table's HTML — or, until finish_body builds it, the
         #: function that builds it
         self.table_html: list = []
+        #: what each of them is called on the page
+        self.table_names: list[str] = []
         # the width each image should be drawn at — per image, because a
         # multi-column grid renders its cells narrower than the page
         self.widths: list[int] = []
         # image indices tagged `fit`, for the post-layout shrink pass
         self.fit_marks: list[int] = []
         self.problems: list[str] = []
+        self.advice: list[str] = []
         self.out_of_date: list[str] = []
         # image index -> encoded bytes, for the ones that move. Never
         # collected for print: a PDF gets the poster frame and nothing else.
@@ -1106,6 +1181,9 @@ class _Resolver:
                 '&nbsp;</span>')
             return SPARK_TOKEN.format(len(self.inline) - 1)
         words = app_facts.value(name, self._graph, state)
+        if name == "data_read":
+            self.says_read = True
+            words = self._read().in_words() or words
         if words is None:
             self.problems.append(
                 f"no app fact called “{app_facts.PREFIX}{name}”")
@@ -1325,7 +1403,8 @@ class _Resolver:
         self._lookup, self._source = lookup, source
         self._depth += 1
         try:
-            return replace_embeds(app_only_lines(body, self._in_app),
+            body = app_only_lines(body, self._in_app)
+            return replace_embeds(replace_columns(body, self.render_columns),
                                   self.render)
         finally:
             self._lookup, self._source, self._depth = was
@@ -1448,31 +1527,40 @@ class _Resolver:
         return body[body.find(">", start) + 1:end]
 
     @perf.timed('report: matplotlib picture')
-    def _matplotlib_image(self, value):
+    def _matplotlib_image(self, value, size: "tuple[int, int] | None" = None):
         """A matplotlib Figure as a QImage with this embed's shape and
-        density applied, or None for anything that isn't a Figure.
+        density applied, or a warning block if it can't be drawn, or None for
+        anything that isn't a Figure.
 
         `ratio=` / `height=` change the figure's size in inches for the
         draw, so the axes and labels lay out for the new shape rather than
         being stretched into it afterwards — the size is borrowed and put
-        back, the same way `_as_image` borrows the dpi.
+        back, the same way `_as_image` borrows the dpi. `size` in pixels is
+        what the figure starts from where it isn't its own (`plot_size`).
         """
         if not hasattr(value, "canvas") or not hasattr(value, "savefig"):
             return None
-        original = None
-        if self._aspect:
-            width_in = float(value.get_size_inches()[0])
-            original = tuple(value.get_size_inches())
-            value.set_size_inches(width_in, width_in / self._aspect,
-                                  forward=False)
+        original, dpi = tuple(value.get_size_inches()), value.get_dpi()
         try:
+            if size is not None:
+                # what it had before a card on a sharp screen raised it; and
+                # twice that, or a small card would be coarse on paper
+                own = getattr(value, "_original_dpi", dpi)
+                value.set_dpi(own * PREVIEW_OVERSAMPLE)
+                value.set_size_inches(size[0] / own, size[1] / own,
+                                      forward=False)
+            if self._aspect:
+                width_in = float(value.get_size_inches()[0])
+                value.set_size_inches(width_in, width_in / self._aspect,
+                                      forward=False)
             density = self._scale_mult
             if self._for_print:
                 density *= print_scale(value, self._image_width)
             density = max(1.0, min(MAX_IMAGE_SCALE, density))
             return _as_image(value, density)
         finally:
-            if original is not None:
+            if size is not None or self._aspect:
+                value.set_dpi(dpi)
                 value.set_size_inches(original, forward=False)
 
     def _webview_image(self, value, ref: str) -> "str | None":
@@ -1524,7 +1612,10 @@ class _Resolver:
                 return f"> *(“{ref}” produced nothing to show)*"
             return self.render_list(value, ref)
 
-        image = self._matplotlib_image(value)
+        image = self._matplotlib_image(value, plot_size(self._node_for(ref)))
+        if isinstance(image, str):
+            self.problems.append(f"“{ref}” could not be drawn")
+            return image
         if image is not None:
             return self._token(image)
 
@@ -1532,16 +1623,16 @@ class _Resolver:
                               self._aspect, self._scale_mult)
         if plotly is not None:
             self._check_outlines(value, ref)
-        if isinstance(plotly, bytes):
-            image = QImage()
-            image.loadFromData(plotly, "PNG")
+        image = QImage()
+        if isinstance(plotly, bytes) and image.loadFromData(plotly, "PNG"):
             token = self._token(image)
             if self._live and self._wants_live:
                 self._keep_live_chart(value, len(self.images) - 1)
             return token
         if plotly is not None:
             self.problems.append(f"“{ref}” could not be drawn")
-            return plotly
+            return (plotly if isinstance(plotly, str)
+                    else _not_drawn("This Plotly chart", False))
 
         # A webview card's own HTML, photographed at the card's size. This
         # sits above the string branch below on purpose: a Web View node's
@@ -1736,7 +1827,8 @@ class _Resolver:
             self.tables.append(_TablePlacement(
                 ref=ref, marker=marker, build=build,
                 rows=rows, font_pt=font_pt,
-                height=self._table_height, fit=self._table_fit))
+                height=self._table_height, fit=self._table_fit,
+                number=len(self.table_html), room=self._image_width))
         # The table goes in after the markdown is read, not through it: Qt's
         # markdown reader took 1.6 s over a 500-row table that setHtml reads
         # in 0.05 s (AE4). What stands in the markdown is a token — and the
@@ -1744,6 +1836,7 @@ class _Resolver:
         # sparkline) is most of a big table's cost, and finish_body does it,
         # off the UI thread when a report page's preview is the caller.
         self.table_html.append(first_build)
+        self.table_names.append(ref)
         return TABLE_TOKEN.format(len(self.table_html) - 1)
 
     def _set_aside_pictures(self, html: str) -> str:
@@ -1865,26 +1958,37 @@ def stage_report(body: str, graph, cache, image_scale: float = 1.0,
     `in_app` is the page's own preview: its Action Buttons are drawn and
     its `apponly::` lines kept. Everything that leaves the app — the PDF,
     the HTML, Save Report — renders without it."""
+    read = functools.cache(lambda: data_read.on_page(graph, cache, body))
     width = setup.body_width_points() if setup is not None else FIGURE_WIDTH
     page_height = None
     if setup is not None:
         from .export import body_rect, printable_points
         page_height = body_rect(printable_points(setup), setup).height()
-    return stage_body(body, by_label(graph, cache), image_width=width,
-                      image_scale=image_scale,
-                      source=source_by_label(graph),
-                      nested=nested_by_label(graph, cache),
-                      page_break_rule=page_break_rule,
-                      page_height=page_height, cache=cache,
-                      page_links=page_links, live=live, in_app=in_app,
-                      graph=graph)
+    staged = stage_body(body, by_label(graph, cache), image_width=width,
+                        image_scale=image_scale,
+                        source=source_by_label(graph),
+                        nested=nested_by_label(graph, cache),
+                        page_break_rule=page_break_rule,
+                        page_height=page_height, cache=cache,
+                        page_links=page_links, live=live, in_app=in_app,
+                        graph=graph, read=read, paper=not live)
+    setup = setup or PageSetup()
+    in_a_field = shows_read(setup)
+    if in_a_field:
+        staged.read = read().in_words()
+    if setup.data_read and not staged.resolver.says_read:
+        staged.read_line = read().sentence()
+        # with nothing to say it was an empty line, at times on a page of its own
+        staged.ends_with_it = bool(staged.read_line) and not in_a_field
+    return staged
 
 
 def render_card(body: str, graph, cache, node_id: str,
                 width: "int | None" = None,
                 image_scale: float = 1.0,
                 page_break_rule: bool = False,
-                header_fill: str = PAPER_HEADER) -> RenderedReport:
+                header_fill: str = PAPER_HEADER,
+                paper: bool = False) -> RenderedReport:
     """A report *card*: embeds name the node's own wired inputs.
 
     `width` is the card's usable width — charts are raster by the time they
@@ -1896,7 +2000,8 @@ def render_card(body: str, graph, cache, node_id: str,
     chart on paper.
 
     `header_fill` is how a card says it is not on paper — see PAPER_HEADER.
-    Its own Export PDF leaves it alone, because that one is.
+    Its own Export PDF leaves it alone, because that one is, and says `paper`:
+    its tables are settled to the page (settle.py).
     """
     return render_body(body, by_wired_input(graph, cache, node_id),
                        image_width=width or FIGURE_WIDTH,
@@ -1904,7 +2009,9 @@ def render_card(body: str, graph, cache, node_id: str,
                        source=source_by_wired_input(graph, node_id),
                        nested=nested_by_wired_input(graph, cache, node_id),
                        page_break_rule=page_break_rule, cache=cache,
-                       header_fill=header_fill, graph=graph)
+                       header_fill=header_fill, graph=graph, paper=paper,
+                       read=lambda: data_read.on_page(
+                           graph, cache, body, graph.nodes.get(node_id)))
 
 
 @perf.timed('report: render body')
@@ -1914,7 +2021,8 @@ def render_body(body: str, lookup, image_width: int = FIGURE_WIDTH,
                 page_height: "float | None" = None,
                 cache=None, page_links: bool = False,
                 header_fill: str = PAPER_HEADER,
-                live: bool = False, graph=None) -> RenderedReport:
+                live: bool = False, graph=None, read=DataRead,
+                paper: bool = False) -> RenderedReport:
     """Lay a report body out as a document ready to show or print.
 
     Two halves, stage_body and finish_body, run back to back — see
@@ -1939,7 +2047,8 @@ def render_body(body: str, lookup, image_width: int = FIGURE_WIDTH,
         body, lookup, image_width=image_width, image_scale=image_scale,
         source=source, nested=nested, page_break_rule=page_break_rule,
         page_height=page_height, cache=cache, page_links=page_links,
-        header_fill=header_fill, live=live, graph=graph))
+        header_fill=header_fill, live=live, graph=graph, read=read,
+        paper=paper))
 
 
 @dataclass
@@ -1971,6 +2080,14 @@ class StagedReport:
     page_height: "float | None"
     page_links: bool
     header_fill: str
+    #: when the data was read: for `{read}`, and the line a page ends with
+    #: (RenderedReport.read_line), and whether the document has that line
+    read: str = ""
+    read_line: str = ""
+    ends_with_it: bool = False
+    #: for paper, where a table has only so much room (settle.py), and not
+    #: for a card or the web page
+    paper: bool = False
 
 
 @perf.timed('report: stage body')
@@ -1981,11 +2098,11 @@ def stage_body(body: str, lookup, image_width: int = FIGURE_WIDTH,
                cache=None, page_links: bool = False,
                header_fill: str = PAPER_HEADER,
                live: bool = False, in_app: bool = False,
-               graph=None) -> StagedReport:
+               graph=None, read=DataRead, paper: bool = False) -> StagedReport:
     """Resolve every embed in `body` — the UI-thread half of render_body."""
     resolver = _Resolver(lookup, image_scale, image_width, source, nested,
                          page_height, cache, live=live, in_app=in_app,
-                         graph=graph)
+                         graph=graph, read=read)
     # Folding sections and tabs before columns: a block may hold a columns
     # block, and a column a block. On the web each edge becomes a token that
     # web_layout.py turns into the element; on paper, the block written out
@@ -2007,7 +2124,7 @@ def stage_body(body: str, lookup, image_width: int = FIGURE_WIDTH,
     # on the UI thread, so a finish on another thread only ever reads it.
     _document()
     return StagedReport(resolver, resolved, image_width, page_break_rule,
-                        page_height, page_links, header_fill)
+                        page_height, page_links, header_fill, paper=paper)
 
 
 @perf.timed('report: finish body')
@@ -2030,45 +2147,57 @@ def finish_body(staged_report: StagedReport) -> RenderedReport:
     staged.setDefaultStyleSheet(staged_css(header_fill))
     staged.setMarkdown(resolved)
     html = staged.toHtml()
+    if header_fill == PAPER_HEADER:
+        qt_link = QGuiApplication.palette().link().color().name()
+        html = re.sub(rf'(<a href="[^"]*"><span style="[^"]* color:){qt_link};',
+                      rf"\g<1>{PAPER_LINK};", html)
+    if staged_report.ends_with_it:
+        html = _ending_with(html, staged_report.read_line)
     # tables first: their cells carry picture and spark tokens of their own.
     # Built here, in order, so their sparklines take their token numbers
     # before any are swapped back.
     for index, table in enumerate(resolver.table_html):
         if callable(table):
             table = resolver.table_html[index] = table()
-        html = _put_table_back(html, index,
-                               _staged_table(table, header_fill))
+        html = _put_table_back(html, index, settle.numbered(
+            _staged_table(table, header_fill), index))
     html = _swap_tokens(html, IMAGE_TOKEN,
                         [_img_tag(i, w) for i, w in enumerate(resolver.widths)])
     html = _swap_tokens(html, SPARK_TOKEN, resolver.inline)
     if page_break_rule:
         html = _PAGEBREAK_P_RE.sub("<hr />", html)
 
-    document = _document()
-    # Qt insets rich text by 4px a side by default. An image sized to the
-    # caller's available width would then be exactly that much too wide, so
-    # every embedded chart would hang off the edge; the inset belongs to the
-    # widget's padding (and the PDF's margins) instead.
-    document.setDocumentMargin(0)
-    document.setDefaultStyleSheet(report_css(header_fill))
+    document = _final_document(header_fill)
+    settler = None
+    # laying out needs fonts, which need a GUI application (see fit_tables)
+    if staged_report.paper and isinstance(QGuiApplication.instance(),
+                                          QGuiApplication):
+        settle.break_at_words(document)
+        settler = settle.Settler(_final_document(header_fill), html,
+                                 resolver.table_names)
+        html = settler.page(html, image_width)
     for index, image in enumerate(resolver.images):
         document.addResource(QTextDocument.ImageResource,
                              QUrl(IMAGE_TOKEN_URL.format(index)), image)
-    document.setHtml(html)
+    settle.fill(document, html)
     apply_page_breaks(document)
     if resolver.tables:
         # before the images: a table that loses rows moves everything under
         # it, and an image measured against the old layout would be fitted
         # to a page it is no longer on
-        html = fit_tables(document, html, resolver, page_height, image_width)
+        html = fit_tables(document, html, resolver, page_height, image_width,
+                          settler)
     if resolver.fit_marks and page_height:
         _fit_to_page(document, html, resolver, page_height, image_width)
     if not page_links:
         # last: the fitting passes above re-set the document from its HTML
         unlink_page_links(document)
+    document.setProperty(READ_PROPERTY, staged_report.read)
     return RenderedReport(
         document=document, problems=resolver.problems,
         out_of_date=resolver.out_of_date,
+        advice=[*resolver.advice, *(settler.advice() if settler else [])],
+        unreadable=settler.advice(readable=False) if settler else [],
         animations=resolver.animations,
         image_widths={i: w for i, w in enumerate(resolver.widths)},
         images=list(resolver.images),
@@ -2076,7 +2205,29 @@ def finish_body(staged_report: StagedReport) -> RenderedReport:
         live_tables=list(resolver.live_tables),
         blocks=list(resolver.blocks),
         front_matter=dict(resolver.front_matter),
-        table_widths=list(resolver.table_widths))
+        table_widths=list(resolver.table_widths),
+        read_line=staged_report.read_line)
+
+
+def _final_document(header_fill: str) -> QTextDocument:
+    """An empty document as a report is set in it."""
+    document = _document()
+    # Qt insets rich text by 4px a side by default. An image sized to the
+    # caller's available width would then be exactly that much too wide, so
+    # every embedded chart would hang off the edge; the inset belongs to the
+    # widget's padding (and the PDF's margins) instead.
+    document.setDocumentMargin(0)
+    document.setDefaultStyleSheet(report_css(header_fill))
+    return document
+
+
+def _ending_with(html: str, line: str) -> str:
+    """The page with this small line at its end. Before a page break nothing
+    follows, or it would stand on a page of its own."""
+    end = _END_RE.search(html)
+    return (f'{html[:end.start()]}<p style="margin-top:14px;">'
+            f'<a name="{READ_ANCHOR}"></a><span style="color:#666666;'
+            f' font-size:8pt;">{line}</span></p>{html[end.start():]}')
 
 
 def show_in(view, document) -> None:
@@ -2108,17 +2259,14 @@ def unlink_page_links(document) -> int:
     """
     from PySide6.QtGui import QTextCursor, QTextFormat
     from flograph.core.page_nav import is_page_link
+    from flograph.ui.report.fragments import fragments
     spans = []
     block = document.begin()
     while block.isValid():
-        pieces = block.begin()
-        while not pieces.atEnd():
-            fragment = pieces.fragment()
-            if fragment.isValid() and is_page_link(
-                    fragment.charFormat().anchorHref()):
+        for fragment in fragments(block):
+            if is_page_link(fragment.charFormat().anchorHref()):
                 spans.append((fragment.position(), fragment.length(),
                               fragment.charFormat()))
-            pieces += 1
         block = block.next()
     # applied after the walk: re-formatting merges fragments under it
     for position, length, fmt in spans:
@@ -2150,6 +2298,7 @@ _TABLE_ALONE_RE = re.compile(re.escape(TABLE_TOKEN).replace(r"\{\}", r"(\d+)"))
 
 
 _BODY_RE = re.compile(r"<body\b[^>]*>(.*)</body>", re.S)
+_PRE_RE = re.compile(r"<(/?)pre\b")
 
 
 def _markdown_table_html(markdown: str) -> str:
@@ -2169,12 +2318,17 @@ def _staged_table(table: str, header_fill: str) -> str:
     That pass is not a formality: Qt does not hand a table's `font-size`
     (an embed's `scale=`) down to its cells, and writing the table back out
     is what spells the size onto every cell. Read by setHtml it costs a
-    twentieth of what the markdown reader charged for the same table."""
+    twentieth of what the markdown reader charged for the same table.
+
+    A value kept on one line (the number beside a data bar) is written out as
+    `<pre>`, which would be read back in typewriter letters."""
     staged = _document()
     staged.setDefaultStyleSheet(staged_css(header_fill))
     staged.setHtml(table)
     found = _BODY_RE.search(staged.toHtml())
-    return found.group(1) if found else table
+    if not found:
+        return table
+    return _PRE_RE.sub(r"<\1p", found.group(1))
 
 
 def _swap_tokens(html: str, token: str, values: list) -> str:
@@ -2282,7 +2436,7 @@ def _table_span(html: str, marker: str) -> "tuple | None":
     but the marker it put in the header cell still is. A columns block or a
     chart grid is a table too, around this one, so the scan pairs the tags up
     and takes the innermost with the marker in it: a data bar, a little table
-    inside a cell, has none.
+    inside a cell, has none. A table set in parts (settle.py) is all of them.
     """
     at = html.find(marker)
     if at == -1:
@@ -2294,7 +2448,8 @@ def _table_span(html: str, marker: str) -> "tuple | None":
         elif opened:
             start, end = opened.pop(), html.find(">", match.end())
             if end != -1 and start < at < end:
-                return start, _with_note(html, end + 1, marker)
+                end = settle.end_of_parts(html, end + 1)
+                return start, _with_note(html, end, marker)
     return None
 
 
@@ -2316,26 +2471,31 @@ def _with_note(html: str, end: int, marker: str) -> int:
 
 def _measure(document, placement: "_TablePlacement") -> "tuple | None":
     """`(top, height, rows drawn)` for a placed table, or None if it cannot
-    be found — a table that fell inside a nested card, say."""
+    be found — a table that fell inside a nested card, say. One set in parts
+    is as high as they are together."""
     from PySide6.QtGui import QTextTable
 
+    parts = []
     cursor = document.find(placement.marker)
-    if cursor.isNull():
+    while not cursor.isNull():
+        table = document.frameAt(cursor.position())
+        if isinstance(table, QTextTable):       # and not the note under it
+            parts.append(table)
+        cursor = document.find(placement.marker, cursor)
+    if not parts:
         return None
-    table = document.frameAt(cursor.position())
-    if not isinstance(table, QTextTable):
-        return None
-    rect = document.documentLayout().frameBoundingRect(table)
+    rects = [document.documentLayout().frameBoundingRect(t) for t in parts]
+    height = sum(rect.height() for rect in rects)
     # the header is a row of names, and a row per level of column headings
-    heads = max(1, table.format().headerRowCount())
-    if rect.height() <= 0 or table.rows() <= heads:
+    heads = max(1, parts[0].format().headerRowCount())
+    if height <= 0 or parts[0].rows() <= heads:
         return None
-    return rect.top(), rect.height(), table.rows() - heads
+    return rects[0].top(), height, parts[0].rows() - heads
 
 
 @perf.timed('report: fit tables')
 def fit_tables(document, html: str, resolver, page_height: "float | None",
-               page_width: int) -> str:
+               page_width: int, settler=None) -> str:
     """Give each measured table the size it asked for, now that there is a
     page to measure against.
 
@@ -2351,9 +2511,11 @@ def fit_tables(document, html: str, resolver, page_height: "float | None",
 
     One measure-and-rebuild pass, like the image fit. Returns the HTML as
     it now stands, so the image pass that follows works from the same text.
+
+    On paper `settler` made the tables fit the width first, and does so again
+    with one that has lost rows.
     """
     from PySide6.QtCore import QSizeF
-    from PySide6.QtGui import QGuiApplication
 
     # Measuring means laying the document out, and laying it out means font
     # metrics, which Qt will not produce without a GUI application — it
@@ -2372,6 +2534,7 @@ def fit_tables(document, html: str, resolver, page_height: "float | None",
         document.setPageSize(QSizeF(page_width, page_height))
     else:
         document.setTextWidth(page_width)
+    settle.mend(document)
     for placement in resolver.tables:
         if placement.fit and not page_height:
             # the same thing an `![[chart|fit]]` on a card is told
@@ -2414,7 +2577,8 @@ def fit_tables(document, html: str, resolver, page_height: "float | None",
                     # Less than a glance-worth would fit. A whole table
                     # broken over two pages beats a two-row tease on this
                     # one, so it is left alone — as an over-tall chart is.
-                    resolver.problems.append(
+                    # Nothing is missing, so it stops no report.
+                    resolver.advice.append(
                         f"“{placement.ref}”: not enough room left on the "
                         f"page for “fit” — showing the table in full")
 
@@ -2427,6 +2591,10 @@ def fit_tables(document, html: str, resolver, page_height: "float | None",
             rebuilt = placement.build(rows, font_pt)
         except Exception:
             continue
+        if settler is not None:
+            rebuilt = settler.settle(settle.numbered(
+                _staged_table(rebuilt, PAPER_HEADER),
+                placement.number), placement.room)
         html = html[:span[0]] + rebuilt + html[span[1]:]
         placement.rows, placement.font_pt = rows, font_pt
         # Relaid out now, not at the end: a table that just lost eight rows
@@ -2439,13 +2607,14 @@ def fit_tables(document, html: str, resolver, page_height: "float | None",
 
 def _relayout(document, html: str, page_height: "float | None",
               page_width: int) -> None:
-    document.setHtml(html)
+    settle.fill(document, html)
     apply_page_breaks(document)
     from PySide6.QtCore import QSizeF
     if page_height:
         document.setPageSize(QSizeF(page_width, page_height))
     else:
         document.setTextWidth(page_width)
+    settle.mend(document)
 
 
 def _fit_to_page(document, html: str, resolver, page_height: float,
@@ -2474,6 +2643,7 @@ def _fit_to_page(document, html: str, resolver, page_height: float,
     from .animate import image_positions
 
     document.setPageSize(QSizeF(page_width, page_height))
+    settle.mend(document)
     layout = document.documentLayout()
     positions = image_positions(document)
     changes: dict[int, int] = {}
@@ -2517,7 +2687,7 @@ def _fit_to_page(document, html: str, resolver, page_height: float,
         resolver.widths[index] = new_width
         html = re.sub(rf'<img src="embed:{index}" width="\d+" />',
                       lambda _m, w=new_width, i=index: _img_tag(i, w), html)
-    document.setHtml(html)
+    settle.fill(document, html)
     apply_page_breaks(document)
 
 
@@ -2527,6 +2697,11 @@ def _fit_to_page(document, html: str, resolver, page_height: float,
 _PAGEBREAK_P_RE = re.compile(
     r"<p[^>]*>\s*" + re.escape(PAGEBREAK_TOKEN) + r"\s*</p>",
     re.IGNORECASE)
+
+
+#: The end of a page's text, with the breaks that come after it.
+_END_RE = re.compile(rf"(?:{_PAGEBREAK_P_RE.pattern}\s*)*</body>",
+                     re.IGNORECASE)
 
 
 def apply_page_breaks(document: QTextDocument) -> int:

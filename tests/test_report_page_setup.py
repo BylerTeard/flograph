@@ -517,9 +517,9 @@ class TestInTheWindow:
         from flograph.ui import report as report_pkg
         real = report_pkg.export_pdf
 
-        def spy(document, path, title="", landscape=None, setup=None):
+        def spy(document, path, setup=None, **more):
             seen["setup"] = setup
-            return real(document, path, title=title, setup=setup)
+            return real(document, path, setup=setup, **more)
 
         monkeypatch.setattr(report_pkg, "export_pdf", spy)
 

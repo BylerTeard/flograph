@@ -161,8 +161,8 @@ def wiki_folder(graph: "Graph | None", cache: "OutputCache | None",
     would pass for the notes, and "not on this PC" would be untrue."""
     from flograph.core.docpages import WikiFolder
     from flograph.core.varlinks import (PATTERN, VariableError,
-                                        provided_values, providers,
-                                        substitute, var_problem)
+                                        fill_path, provided_values,
+                                        providers, var_problem)
 
     def waits_for(what: str, source) -> "WikiFolder":
         return WikiFolder(why=f"{what} the step **{source.label}**, " + (
@@ -201,7 +201,8 @@ def wiki_folder(graph: "Graph | None", cache: "OutputCache | None",
             return waits_for("The folder is written with a value from",
                              source)
     try:
-        return WikiFolder(substitute(folder, values, graph.env))
+        return WikiFolder(fill_path(folder, values, graph.env,
+                                    graph.row_variables))
     except VariableError as exc:
         problem = var_problem(graph, node.id) or str(exc)
     return WikiFolder(why=f"**Notes folder** is `{folder}`: "

@@ -287,6 +287,7 @@ OF_THIS_WINDOW = {
     "secrets_seen",                     # only ever grows: keeps keys out
     "dropped_connections", "recovered_canvases",    # told, then done with
     "proposed_new", "proposed_changed",     # go with the steps they are about
+    "row_variables",                    # of one run, given to it from outside
 }
 
 

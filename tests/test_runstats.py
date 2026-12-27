@@ -326,6 +326,48 @@ def run(ctx):
         assert spike.rss_growth > 100 * 1024 ** 2  # but it cost far more
 
 
+class TestWhatAStepWrote:
+    """`node_closed` hands on each step's part as it is over, with the files it
+    says it wrote. `flograph run --record` keeps those."""
+
+    DATED = """
+NODE = {"label": "Dated", "category": "T", "inputs": [("table", "any")],
+        "outputs": [("path", "string")]}
+PARAMS = [{"name": "path", "type": "file_save", "default": ""}]
+def run(ctx, table):
+    return {"path": ctx.params["path"].replace("{date}", "2026-12-26")}
+"""
+
+    def test_as_the_settings_or_the_step_itself_says(self, qtbot, registry,
+                                                     tmp_path):
+        graph = Graph()
+        table = graph.add_node(registry.instantiate(SCRIPT))
+        graph.set_code(table.id, source("Table", (
+            "def run(ctx):\n    import pandas as pd\n"
+            "    return pd.DataFrame({'a': [1]})")))
+        dated = graph.add_node(registry.instantiate(SCRIPT))
+        graph.set_code(dated.id, self.DATED)
+        plain = graph.add_node(registry.instantiate("flograph.io.write_csv"))
+        nowhere = graph.add_node(registry.instantiate("flograph.io.write_csv"))
+        graph.set_param(dated.id, "path", str(tmp_path / "{date}.csv"))
+        graph.set_param(plain.id, "path", str(tmp_path / "plain.csv"))
+        graph.set_param(nowhere.id, "path",
+                        str(tmp_path / "no such folder" / "x.csv"))
+        for node in (dated, plain, nowhere):
+            graph.connect(table.id, "result", node.id, "table")
+        engine, closed = ExecutionEngine(graph), []
+        engine.node_closed.connect(closed.append)
+        record = run(qtbot, engine)
+        assert sorted(map(id, closed)) == sorted(map(id, record.nodes))
+        assert {run.node_id: (run.outcome, run.wrote) for run in closed} == {
+            table.id: ("ok", []),
+            dated.id: ("ok", [str(tmp_path / "2026-12-26.csv")]),
+            plain.id: ("ok", [str(tmp_path / "plain.csv")]),
+            nowhere.id: ("failed", [])}
+        # where things lie on this PC is nobody's business in the project
+        assert "wrote" not in record.to_dict()["nodes"][0]
+
+
 class TestSkippedSummary:
     def test_an_untouched_graph_skips_nothing(self, registry):
         graph = Graph()

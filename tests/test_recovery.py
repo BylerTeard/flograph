@@ -4,6 +4,9 @@ gives back an unsaved flow without touching the project file. Also the window
 side of a damaged project and of saving over a file in use."""
 import json
 import os
+import subprocess
+import sys
+import time
 
 import pytest
 from PySide6.QtCore import QSettings
@@ -90,6 +93,24 @@ def _leave_behind(window, project_path, pid=GONE):
     assert copy.write(copy.next_turn(), serialization.graph_to_dict(window.graph),
                       str(project_path) if project_path else None)
     return copy.path
+
+
+def test_a_child_that_has_ended_is_not_running():
+    """On Linux it stays listed until its parent asks how it went."""
+    child = subprocess.Popen([sys.executable, "-c", "input()"],
+                             stdin=subprocess.PIPE)
+    try:
+        began = recovery._started_ms(child.pid)
+        assert recovery._still_running(child.pid, began)
+        child.kill()
+        until = time.monotonic() + 30
+        while (recovery._still_running(child.pid, began)
+               and time.monotonic() < until):
+            time.sleep(0.02)        # and never poll(), which would ask
+        assert not recovery._still_running(child.pid, began)
+    finally:
+        child.kill()
+        child.communicate()
 
 
 class TestTheFile:

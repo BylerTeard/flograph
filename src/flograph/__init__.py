@@ -24,6 +24,9 @@ def run(path: str | os.PathLike[str], *,
     Needs PySide6 installed (the engine runs on a Qt event loop) but no
     display. Output from the nodes goes to stdout/stderr as it does on the
     command line.
+
+    To save a report it makes a `QApplication`, which stays until the process
+    ends. A program that has only a `QCoreApplication` can't have one saved.
     """
     from flograph.engine.headless import main as _headless_main
 

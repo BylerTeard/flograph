@@ -532,11 +532,31 @@ def test_eight_resize_grips_exist_and_hide_when_maximised(frame_window):
     assert all(not g.isVisible() for g in fr._grips)
 
 
+def test_only_a_scheduled_flow_has_a_clock(frame_window, monkeypatch):
+    bar = frame_window._title_bar
+    assert bar._schedule_btn.isHidden()
+    looks = set()
+    for light in ("green", "amber", "red", "grey"):
+        frame_window.show_schedule_clock(light, f"Last run: {light}.")
+        assert not bar._schedule_btn.isHidden()
+        assert bar._schedule_btn.toolTip() == f"Last run: {light}."
+        image = bar._schedule_btn.icon().pixmap(32, 32).toImage()
+        looks.add(bytes(image.constBits()))
+    assert len(looks) == 4
+    asked = []
+    monkeypatch.setattr(frame_window.schedules, "show",
+                        lambda **how: asked.append(how))
+    bar._schedule_btn.click()
+    assert asked == [{}]
+    frame_window.show_schedule_clock("", "")
+    assert bar._schedule_btn.isHidden()
+
+
 def test_every_bar_button_has_a_tooltip(frame_window):
     tb = frame_window._title_bar
     for btn in (tb._menu_btn, tb._project_btn, tb._save_btn, tb._run_btn,
                 tb._run_sel_btn, tb._clear_cache_btn, tb._reset_btn,
-                tb._btn_min, tb._btn_max, tb._btn_close):
+                tb._schedule_btn, tb._btn_min, tb._btn_max, tb._btn_close):
         assert btn.toolTip(), btn
 
 
@@ -545,7 +565,7 @@ def test_every_bar_button_has_a_tooltip(frame_window):
 @pytest.mark.parametrize("kind", ["logo", "hamburger", "chevron", "save",
                                   "clear_cache", "star", "star_filled",
                                   "save_as", "export", "new_doc", "folder",
-                                  "min", "max", "restore", "close"])
+                                  "min", "max", "restore", "close", "clock"])
 def test_frame_glyphs_render(kind):
     icon = window_frame.frame_icon(kind)
     assert not icon.isNull() and icon.availableSizes()

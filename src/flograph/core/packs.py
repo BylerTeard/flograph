@@ -419,7 +419,8 @@ def discover(user_dir: Path, environ=None
     sources: list[tuple[Path, str]] = []
     for part in (environ.get("FLOGRAPH_PACKS") or "").split(os.pathsep):
         if part.strip():
-            sources.append((Path(part.strip()), "env"))
+            # its lib is looked up later, maybe from another folder
+            sources.append((Path(part.strip()).absolute(), "env"))
     for path in load_config(user_dir)["linked"]:
         sources.append((Path(path), "linked"))
     sources.append((packs_dir(user_dir), "installed"))

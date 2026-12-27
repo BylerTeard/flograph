@@ -1,5 +1,6 @@
 """The Qt-free side of the in-app handbook: the page catalogue and the
 `[[wikilink]]` → Markdown-link rewrite. No Qt, no app."""
+import re
 import textwrap
 
 import pytest
@@ -361,6 +362,23 @@ class TestBundledPages:
             if missing:
                 broken[page.path.name] = missing
         assert not broken, f"wikilinks point at missing pages: {broken}"
+
+    def test_every_link_to_a_heading_finds_it(self):
+        """A heading that is reworded leaves the links to it at the top of
+        the page, and nothing else says so."""
+        texts = {slug: page.path.read_text(encoding="utf-8")
+                 for slug, page in catalog().items()}
+        headings = {slug: {anchor_slug(line.lstrip("#"))
+                           for line in text.splitlines()
+                           if line.startswith("#")}
+                    for slug, text in texts.items()}
+        rendered = {slug: render_links(text, catalog())[0]
+                    for slug, text in texts.items()}
+        lost = [(slug, link) for slug, text in rendered.items()
+                for link in re.findall(r"\]\(([\w-]+\.md#[^)]+)\)", text)
+                if link.split(".md#")[1]
+                not in headings[link.split(".md#")[0]]]
+        assert not lost
 
     def test_the_shipped_sidebar_reaches_every_page(self):
         nav_slugs = set()

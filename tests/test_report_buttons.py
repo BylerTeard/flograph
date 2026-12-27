@@ -59,6 +59,14 @@ class TestAppOnlyLines:
         assert app_only_lines(body, in_app=False) == body
         assert app_only_lines(body, in_app=True) == body
 
+    def test_a_tag_in_a_column_is_a_tag(self):
+        """A columns block looks like code and is not."""
+        body = "```columns\napponly:: Click it.\nA\n---\nB\n```\n"
+        assert app_only_lines(body, in_app=False) \
+            == "```columns\nA\n---\nB\n```\n"
+        assert app_only_lines(body, in_app=True) \
+            == "```columns\nClick it.\nA\n---\nB\n```\n"
+
     def test_a_tag_mid_line_is_just_text(self):
         body = "write apponly:: at the start of a line"
         assert app_only_lines(body, in_app=False) == body
@@ -218,6 +226,8 @@ def test_a_saved_report_does_not_wait_on_a_button_or_an_app_only_line(env):
     total = next(n for n in graph.nodes.values() if n.label == "Total")
     assert embedded_nodes(graph, "![[Refresh Data]]\n![[Total]]") == [total.id]
     assert embedded_nodes(graph, "apponly:: ![[Total]]") == []
+    assert embedded_nodes(
+        graph, "```columns\napponly:: ![[Total]]\n---\nB\n```") == []
 
 
 class TestTheWebPreviewRoutesAppLinks:

@@ -31,8 +31,10 @@ Documentation** or **F1**.
   data bars, icons, highlights, and patterns.
 - **[[Flow Variables]]** — `${name}` settings, the Variables node, and
   secrets that stay out of the project file.
-- **[[Running Headless]]** — run a `.flograph` from a terminal, a scheduler,
-  or another Python program.
+- **[[Scheduled Flows]]** — have a flow run by itself, every morning or once a
+  month, and save its report. Off until you turn it on.
+- **[[Running Headless]]** — run a `.flograph` from a terminal, another flow or
+  another Python program, and one report for each row of a table.
 - **[[After an Update]]** — which saved figures a new flograph changes, and
   why.
 - **[[Keyboard Shortcuts]]** — the full default binding list.

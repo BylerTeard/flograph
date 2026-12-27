@@ -52,6 +52,37 @@ table[cellspacing="2"] td img, table[cellspacing="2"] th img {
 """
 
 
+#: What `_plain_tables` gives a dark theme and no other: how a page's CSS is
+#: known for one.
+_DARK_WORDS = "color: #14161c !important;"
+
+#: What the dark themes leave dark on paper. Their page goes back to ink on
+#: white there, and a plain table kept its dark ground under the dark ink.
+_ON_PAPER = """
+@media print {
+  table[cellspacing="2"] { background: #fff; }
+  table[cellspacing="2"] > thead > tr > td, table[cellspacing="2"] > tbody > tr > td {
+    border-color: #ccc !important; }
+  table[cellspacing="2"] > tbody > tr > td[bgcolor="#cdced1"] { background-color: #eee !important; }
+  table[cellspacing="2"] > tbody > tr > td[bgcolor="#cdced1"] p,
+  table[cellspacing="2"] > tbody > tr > td[bgcolor="#cdced1"] span,
+  .flograph-table > tbody > tr[data-fg-kind="group"] > td:first-child,
+  a, h1 + p, p[style*="margin-left:40px; margin-right:40px"],
+  span[style*="font-family:'monospace'"]:not(td *) { color: #111 !important; }
+  table[bgcolor="#eceef1"] { background-color: #eceef1 !important; }
+  details.fg-details > summary, details.fg-details[open] > summary {
+    background: none; color: #111; }
+}
+"""
+
+
+def on_paper(css: str) -> str:
+    """What a page with this CSS needs on top of it to be printed. A theme is
+    copied into the page it is picked for, so what is wrong with one is not
+    put right by a change to its text here."""
+    return _ON_PAPER if _DARK_WORDS in css else ""
+
+
 def _plain_tables(head_bg: str, head_ink: str, line: str, group_bg: str,
                   group_ink: str, track: str, table_bg: str = "transparent",
                   head_rule: str = "", vertical: bool = True,
@@ -104,7 +135,7 @@ table[bgcolor="#eceef1"] {{ background-color: {track} !important; }}
 """
     if dark:
         css += f"""{t} > tbody > tr > td[bgcolor]:not([bgcolor="#cdced1"]) span:not([style*=" color:"]) {{
-  color: #14161c !important;
+  {_DARK_WORDS}
 }}
 """
     return css + extra + COMPACT_CELLS

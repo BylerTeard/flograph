@@ -117,6 +117,8 @@ from . import toolbar as toolbar_style
 from . import update_check
 from . import win_frame
 from . import window_frame
+from . import schedule_watch
+from .schedule_watch import ScheduleWatch
 from .what_changed import CHECKING, WhatChanged
 
 MAX_RECENT = 8
@@ -302,6 +304,7 @@ class MainWindow(QMainWindow):
         self._stats_window: Optional[StatsWindow] = None
         self._docs_window: Optional[DocsWindow] = None
         self.what_changed = WhatChanged(self)
+        self.schedules = ScheduleWatch(self)
         # Floating per-node Properties/Code windows, keyed by node id — one
         # per node, several nodes at once. See ui.node_window.
         self._node_windows: dict = {}
@@ -521,6 +524,7 @@ class MainWindow(QMainWindow):
         # before the open docks are noted below: a Flo dock the last session
         # left open stays shut while the Flo Assistant is turned off
         self.set_flo_enabled(self.flo_enabled())
+        self._show_schedules_or_not()
         # restoreState() carries dock visibility, so a dock closed last
         # session comes back closed -- and its reveal arrow with it
         self._docks_open_on_model_page = [
@@ -1051,6 +1055,7 @@ class MainWindow(QMainWindow):
         self.action_cancel.setEnabled(False)
         self.action_next_stopped = act("Next Stopped Step", Qt.Key_F8,
                                        self.stopped_steps.go_next)
+        self.action_schedule = act("&Schedule…", None, self._show_schedule)
         self.action_reset_caches = act("Reset Caches", QKeySequence("Ctrl+Shift+R"),
                                        self._reset_caches)
         self.action_reset_selected_caches = act(
@@ -1124,6 +1129,8 @@ class MainWindow(QMainWindow):
         for action in (self.action_run, self.action_run_selected,
                        self.action_cancel, self.action_next_stopped):
             run_menu.addAction(action)
+        run_menu.addSeparator()
+        run_menu.addAction(self.action_schedule)
         run_menu.addSeparator()
         for action in (self.action_reset_selected_caches,
                        self.action_reset_caches):
@@ -1224,7 +1231,60 @@ class MainWindow(QMainWindow):
             toolbar.addSeparator()
             toolbar.addAction(self.action_reset_selected_caches)
             toolbar.addAction(self.action_reset_caches)
+            self._clock_action = toolbar.addAction("")
+            self._clock_action.setVisible(False)
+            self._clock_action.triggered.connect(self._show_schedule)
             self._run_toolbar = toolbar
+
+    def show_schedule_clock(self, light: str, tip: str) -> None:
+        """The clock of a flow with a schedule, in the colour of its last run.
+        Without a `light` there is none."""
+        title_bar = getattr(self, "_title_bar", None)
+        if title_bar is not None:
+            title_bar.set_schedule(light, tip)
+        elif self._run_toolbar is not None:
+            self._clock_action.setVisible(bool(light))
+            self._clock_action.setIcon(window_frame.schedule_icon(light))
+            self._clock_action.setToolTip(tip)
+
+    def _show_schedule(self) -> None:
+        """Run ▸ Schedule: at the open flow, or at the list where there is
+        none on show."""
+        self.schedules.show(all_of_them=self.start_screen_visible)
+
+    def schedules_enabled(self) -> bool:
+        """Settings ▸ General ▸ Schedules. Off by default: each one puts a
+        task into Windows, and many a work computer doesn't allow that."""
+        return self.schedules.on
+
+    def set_schedules_enabled(self, enabled: bool) -> None:
+        """Turn the ways in to schedules on or off together: Run ▸ Schedule,
+        the button on a report page, the clock in the title bar and what the
+        start screen says. They can't go while a flow has a schedule on this
+        PC, since that would go on running with nothing here to stop it."""
+        why_not = "" if enabled else self.schedules.why_not_off()
+        if not why_not:
+            self.settings.setValue(schedule_watch.ON, bool(enabled))
+        self._show_schedules_or_not()
+        dialog = self._settings_dialog
+        if dialog is not None and self.schedules.on != bool(enabled):
+            QTimer.singleShot(0, lambda: dialog.refresh_from(self))
+        if why_not:
+            QMessageBox.information(
+                dialog if dialog is not None and dialog.isVisible() else self,
+                "Schedules", why_not)
+            self.schedules.show(all_of_them=True)
+
+    def _show_schedules_or_not(self) -> None:
+        on = self.schedules.settle()
+        dialog = self._settings_dialog      # its tick says the same
+        if dialog is not None and on != self.action_schedule.isEnabled():
+            QTimer.singleShot(0, lambda: dialog.refresh_from(self))
+        self.action_schedule.setVisible(on)
+        self.action_schedule.setEnabled(on)
+        for page in self._dashboard_pages.values():
+            if hasattr(page, "set_schedule_shown"):     # a report page
+                page.set_schedule_shown(on)
 
     def _recent_files_existing(self) -> list[str]:
         """Recent workflow paths that still exist — for the title bar's
@@ -1567,6 +1627,8 @@ class MainWindow(QMainWindow):
             # deferred so it never competes with the first paint; the check
             # itself is opt-in and no-ops unless a day has passed
             QTimer.singleShot(4000, lambda: update_check.maybe_check_on_startup(self))
+            # which scheduled runs went wrong while no window was open
+            QTimer.singleShot(4000, lambda: self.schedules.look(tell=True))
 
     def _apply_gpu_viewport_setting(self) -> None:
         """Push the GPU-viewport toggle onto every canvas view (modeling
@@ -1997,10 +2059,15 @@ class MainWindow(QMainWindow):
             notes.append(f"{self._node_names(self._down_the_canvas(unsure))} "
                          f"{'was' if len(unsure) == 1 else 'were'} run again, "
                          f"to be sure")
-        dated = [n for n in dated if n in self._ran_this_run]
-        if dated:
-            notes.append("run again because the date has changed: "
-                         + self._node_names(self._down_the_canvas(dated)))
+        for why, nodes in (
+                ("some rows had failed", [n for n in dated
+                                          if n in found.in_part]),
+                ("the date has changed", [n for n in dated
+                                          if n not in found.in_part])):
+            nodes = [n for n in nodes if n in self._ran_this_run]
+            if nodes:
+                notes.append(f"run again because {why}: "
+                             + self._node_names(self._down_the_canvas(nodes)))
         return "".join(f" · {note}" for note in notes)
 
     def _kept_without(self, node_id: str, reads_file: bool) -> bool:
@@ -2987,6 +3054,9 @@ class MainWindow(QMainWindow):
         widget.export_requested.connect(self._export_report_pdf)
         widget.page_setup_requested.connect(self._edit_page_setup)
         widget.export_html_requested.connect(self._export_report_html)
+        widget.schedule_requested.connect(
+            lambda page_id: self.schedules.show(page=page_id))
+        widget.set_schedule_shown(self.schedules.on)
         widget.page_link_clicked.connect(self._follow_page_link)
         widget.button_clicked.connect(self._on_button_fired)
         widget.zoom_shown.connect(self._on_report_zoom_shown)
@@ -3004,7 +3074,8 @@ class MainWindow(QMainWindow):
     # toolbar to carry Export PDF or Open in Browser. These put both on the
     # one surface it does have, its right-click menu.
 
-    def _render_report_card(self, node_id: str, for_print: bool):
+    def _render_report_card(self, node_id: str, for_print: bool,
+                            paper: bool = False):
         """A report card rendered at page width rather than card width.
 
         Card width is a canvas layout choice — how much room the node takes
@@ -3021,7 +3092,7 @@ class MainWindow(QMainWindow):
         body = str(node.params.get("text", "") or "")
         return render_card(body, self.graph, self.engine.cache, node_id,
                            width=PageSetup().body_width_points(),
-                           image_scale=2.0 if for_print else 1.0)
+                           image_scale=2.0 if for_print else 1.0, paper=paper)
 
     def _say_exported(self, did: str, path: str, rendered) -> None:
         """A report was written ("Exported" or "Saved"). Written whatever it
@@ -3034,7 +3105,7 @@ class MainWindow(QMainWindow):
         what = " and ".join(
             words for words, said in (
                 ("some figures are out of date", rendered.out_of_date),
-                ("some embeds didn't resolve", rendered.problems)) if said)
+                ("not everything came out right", rendered.problems)) if said)
         QMessageBox.warning(
             self, f"{did} with problems",
             f"{did} to {path}, but {what}:\n\n• "
@@ -3054,15 +3125,18 @@ class MainWindow(QMainWindow):
         from .report import export_pdf
         failure = None
         with busy(self, f"Exporting {Path(path).name}…"):
-            rendered = self._render_report_card(node_id, for_print=True)
+            rendered = self._render_report_card(node_id, for_print=True,
+                                                paper=True)
             if rendered is None:
                 return
             try:
-                export_pdf(rendered.document, path, title=node.label)
+                export_pdf(rendered.document, path, title=node.label,
+                           problems=rendered.problems)
             except OSError as exc:
                 failure = exc
         if failure is not None:
-            QMessageBox.warning(self, "Export failed", str(failure))
+            from flograph.engine.errors import file_words
+            QMessageBox.warning(self, "Export failed", file_words(failure))
             return
         self._say_exported("Exported", path, rendered)
 
@@ -3189,14 +3263,16 @@ class MainWindow(QMainWindow):
     def _write_html(self, rendered, path: str, title: str,
                     setup=None, custom_css: str = "", web=None) -> None:
         """Shared by the page's Save HTML and the card's."""
+        from flograph.engine.errors import file_words
+        from flograph.engine.report_export import put_in_place
         from .report import report_html
+        from .report.export import WINDOW_PATIENCE_S
+        html = report_html(rendered, title, setup=setup,
+                           custom_css=custom_css, web=web)
         try:
-            Path(path).write_text(report_html(
-                rendered, title, setup=setup, custom_css=custom_css,
-                web=web),
-                                  encoding="utf-8")
+            put_in_place(path, html.encode("utf-8"), WINDOW_PATIENCE_S)
         except OSError as exc:
-            QMessageBox.warning(self, "Save failed", str(exc))
+            QMessageBox.warning(self, "Save failed", file_words(exc))
             return
         self._say_exported("Saved", path, rendered)
 
@@ -3238,11 +3314,12 @@ class MainWindow(QMainWindow):
             rendered = widget.rendered(for_print=True)
             try:
                 export_pdf(rendered.document, path, title=page.title,
-                           setup=page.setup)
+                           setup=page.setup, problems=rendered.problems)
             except OSError as exc:
                 failure = exc
         if failure is not None:
-            QMessageBox.warning(self, "Export failed", str(failure))
+            from flograph.engine.errors import file_words
+            QMessageBox.warning(self, "Export failed", file_words(failure))
             return
         self._say_exported("Exported", path, rendered)
 
@@ -4806,17 +4883,8 @@ class MainWindow(QMainWindow):
     def _app_state(self):
         """What a report's `flograph.` facts know about this window: the
         file it has open and the engine's last run (core.app_facts)."""
-        from flograph.core.app_facts import AppState, LastRun
-        record = self.engine.history.latest
-        last = (LastRun(finished=record.when + record.wall_time,
-                        seconds=record.wall_time, ok=record.ok,
-                        cancelled=record.cancelled)
-                if record is not None else None)
-        return AppState(file_path=self._project_path or "",
-                        running=self.engine.active, last_run=last,
-                        held=lambda nid: self.engine.run_flags().manual(nid),
-                        run_flags=self.engine.run_flags,
-                        has_result=self.engine.cache.has)
+        from flograph.core.app_facts import of_engine
+        return of_engine(self.engine, self._project_path or "")
 
     def _button_input_ids(self, node) -> list[str]:
         """The input controls an Apply/Reset inputs button reaches."""
@@ -5023,6 +5091,23 @@ class MainWindow(QMainWindow):
     def _add_node_at_view_center(self, type_id: str) -> None:
         center = self.view.mapToScene(self.view.viewport().rect().center())
         self._add_node_at(type_id, center)
+
+    def add_save_report_step(self, page_id: str) -> None:
+        """Put a Save Report step on the canvas, right of all there is, that
+        saves this report page beside the project. In full, because a name
+        alone would mean another folder when the flow runs in the window."""
+        page, here = self.graph.pages[page_id], self.scene.canvas_id
+        bounds = self._contents_bounds(*(
+            [one for one in kind.values() if one.canvas == here] for kind in (
+                self.graph.nodes, self.graph.frames, self.graph.shapes)))
+        node = self.registry.instantiate(
+            "flograph.io.save_report", pos=(bounds.right() + 60, bounds.top()))
+        beside = Path(self._project_path or "untitled").with_name("{page}")
+        node.params.update(page=page_id, path=str(beside))
+        self.undo_stack.push(
+            AddNodeCommand(self.graph, self.scene.place_here(node)))
+        self.show_status(f"Added {node.label} for the report page "
+                         f"{page.title} to the canvas", 6000)
 
     def _add_reader_nodes_for_files(
             self, paths: list[str], scene_pos: QPointF,
@@ -6926,6 +7011,7 @@ class MainWindow(QMainWindow):
         self.set_double_click_action("properties")
         self.set_compact_nodes(True)
         self.set_flo_enabled(False)
+        self._show_schedules_or_not()
         self.set_tints(theme.DEFAULT_TINT_SOFT, theme.DEFAULT_TINT_STRONG)
         self.action_gpu_viewport.setChecked(False)
         from .data_table import set_table_text_size
@@ -7471,6 +7557,7 @@ class MainWindow(QMainWindow):
             self.undo_stack.resetClean()
         else:
             self.undo_stack.setClean()
+        self.schedules.follow(saved=True)
 
     def _update_title(self) -> None:
         name = Path(self._project_path).name if self._project_path else "untitled"
@@ -7479,6 +7566,7 @@ class MainWindow(QMainWindow):
         title_bar = getattr(self, "_title_bar", None)
         if title_bar is not None:
             title_bar.refresh_title()
+        self.schedules.follow()
 
     def _confirm_discard(self) -> bool:
         # flograph issue #92: starting a save is not permission to replace
@@ -8136,6 +8224,7 @@ class MainWindow(QMainWindow):
         # before the stack is cleared below
         self.flo_panel.graph_replaced()
         self.what_changed.forget()
+        self.schedules.forget_name()
         # a warm from the outgoing project is about to be irrelevant
         self._finish_warm_watch()
         # pages opened in a browser belong to the project being closed; the
@@ -8383,15 +8472,18 @@ class MainWindow(QMainWindow):
             self._folded_sidecar = False
             msg += (f" · folded {Path(self._project_path).name}.cache "
                     f"into the project file")
-        self._say_written(msg)
+        self._say_written(msg, self.schedules.says_after_save())
 
-    def _say_written(self, message: str) -> None:
-        """Say what was written, and first what is not in it."""
+    def _say_written(self, message: str, schedule: str = "") -> None:
+        """Say what was written, and first what is not in it. `schedule`: what
+        that means for the runs with nobody there."""
         steps = self._unapplied_code()
+        if schedule:
+            message = f"{message} · {schedule}"
         if steps:
             message = (f"The new code for {self._node_names(steps)} isn't "
                        f"applied, so it isn't in the file · {message}")
-        self.show_status(message, 8000 if steps else 4000)
+        self.show_status(message, 8000 if steps or schedule else 4000)
 
     def _cache_still_writing(self) -> bool:
         """True while a background cache write from the last Save is going.
@@ -8455,6 +8547,7 @@ class MainWindow(QMainWindow):
         elif not path.endswith(".flograph"):
             path += ".flograph"
         self._project_path = path
+        self.schedules.saved_as(old_path)
         self.resource_monitor.set_disk_watch_path(path)
         # flograph issue #110: the title bar's name only refreshed on a
         # clean-state change, so a save that started (or stayed) clean —

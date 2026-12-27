@@ -203,7 +203,8 @@ class TestTheNavTreeAndSearch:
                                   "Snapping", "Custom colour strength"]
         assert rows["General"] == ["Appearance", "Window", "Properties",
                                    "Writing",
-                                   "Execution", "Saving", "Updates",
+                                   "Execution", "Schedules", "Saving",
+                                   "Updates",
                                    "Flo Assistant", "Reset"]
         assert rows["About"] == []          # prose, no settings
 

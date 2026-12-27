@@ -478,7 +478,8 @@ WORDS: dict[str, tuple[str, ...]] = {
         "run a script"),
     "flograph.scripting.run_flow": _said(
         "sub flow, run another flow, call flow, metanode, child flow, "
-        "run macro, nested flow"),
+        "run macro, nested flow, mail merge to pdf, for each row, "
+        "one report per customer, one file per customer, loop, batch"),
     "flograph.scripting.flow_output": _said(
         "return value, output of flow, workflow output, macro output"),
     "flograph.scripting.node_template": _said(

@@ -6,14 +6,18 @@ The preview now maps a click back into the document and hit-tests it
 there. On paper and in HTML a `page:` link goes nowhere, so there it is
 set as the plain words.
 """
+import re
+
 import pytest
 from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QPalette
 
 from flograph.core.page_setup import PageSetup
 from flograph.ui.report.export import body_rect, printable_points
-from flograph.ui.report.html import report_html
+from flograph.ui.report.html import CSS_TEMPLATES, report_html
 from flograph.ui.report.preview import PagedPreview, link_tooltip
-from flograph.ui.report.render import render_body
+from flograph.ui.report.fragments import fragments
+from flograph.ui.report.render import PAPER_LINK, render_body
 
 BODY = ("[the costs](page:Costs) and [the site](https://example.com)\n\n"
         "Some more words.\n")
@@ -177,3 +181,64 @@ class TestOnPaperItIsTheWords:
             document.setPageSize(size.size())
             counts.append(document.pageCount())
         assert counts[0] == counts[1] > 1
+
+
+class TestTheirColour:
+    """A page is white paper, whoever makes it: a run while flograph is closed
+    has the colours of Windows, and dark ones have pale links."""
+
+    BODY = ("See [the **big** site](https://example.com) or a@b.example, and "
+            '<a href="https://c.example" style="color:#aa0000">this</a>.\n\n'
+            "| a |\n|---|\n| [in a table](https://d.example) |\n\n"
+            "```columns\n[beside](https://e.example)\n---\nWords\n```\n")
+
+    @pytest.fixture(params=["#99ebff", "#5a3fd0"], ids=["dark", "light"])
+    def window(self, qapp, request):
+        before = qapp.palette()
+        palette = QPalette(before)
+        palette.setColor(QPalette.Link, QColor(request.param))
+        qapp.setPalette(palette)
+        yield request.param
+        qapp.setPalette(before)
+
+    def colours(self, **options) -> dict:
+        document = render_body(self.BODY, nothing, **options).document
+        found, block = {}, document.begin()
+        while block.isValid():
+            for piece in fragments(block):
+                if piece.charFormat().isAnchor():
+                    colour = piece.charFormat().foreground().color().name()
+                    found.setdefault(colour, []).append(piece.text().strip())
+            block = block.next()
+        return found
+
+    @pytest.mark.parametrize("paper", [True, False])
+    def test_is_one_that_is_read_on_white(self, window, paper):
+        assert self.colours(paper=paper) == {
+            PAPER_LINK: ["the", "big", "site", "a@b.example", "in a table",
+                         "beside"],
+            "#aa0000": ["this"]}
+
+    def test_on_a_dark_card_it_is_the_window_s(self, window):
+        assert window in self.colours(header_fill="#333333")
+
+    def test_the_page_s_own_css_goes_before_it(self, window):
+        """On the web page it stood on each link, where no theme could reach
+        it: a dark one had dark links."""
+        html = report_html(render_body(self.BODY, nothing), "R",
+                           custom_css="a { color: #123456; }")
+        assert window not in html and "color:#aa0000" in html
+        assert f"color:{PAPER_LINK}" not in html
+        assert html.index(f"a {{ color: {PAPER_LINK}; }}") < html.index(
+            "a { color: #123456; }")
+
+    def test_a_page_without_a_link_has_no_rule_for_one(self):
+        assert PAPER_LINK not in report_html(render_body("Words", nothing))
+
+    @pytest.mark.parametrize("name", ["Midnight", "Terminal", "Aurora"])
+    def test_a_dark_page_that_is_printed_has_dark_ones(self, name):
+        html = report_html(render_body(self.BODY, nothing), "R",
+                           custom_css=CSS_TEMPLATES[name])
+        printed = html[html.rindex("@media print"):]
+        assert re.search(r"^  a, [^{]*\{ color: #111 !important; \}", printed,
+                         re.M)

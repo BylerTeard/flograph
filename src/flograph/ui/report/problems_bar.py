@@ -6,7 +6,8 @@ report_lint.py) and what the render finds (an embed that names no node,
 map outlines not installed) — used to be one orange sentence across the
 toolbar, as long as the first message was and saying nothing of the rest.
 Now it is one row at the foot of the text: a dot (red for an error, amber
-when there are only warnings), how many, and the first of them, cut to fit.
+when there are only warnings, blue for a suggestion: a table too wide for its
+paper), how many, and the first of them, cut to fit.
 Click it and the list opens above it; click a problem there and the editor
 goes to its line. Nothing to say, and the row goes away.
 """
@@ -16,6 +17,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from PySide6.QtCore import QSize, Qt, Signal
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QListView, QListWidget, QListWidgetItem,
                                QSizePolicy, QToolButton, QVBoxLayout, QWidget)
 
@@ -28,7 +30,7 @@ class Problem:
     source: str                 # "markdown", "css" or "preview"
     message: str
     line: Optional[int] = None  # 1-based, in its source's text
-    severity: str = "error"     # "error" or "warning"
+    severity: str = "error"     # "error", "warning" or "advice"
 
     def label(self) -> str:
         where = {"markdown": "Markdown", "css": "CSS"}.get(self.source,
@@ -37,6 +39,8 @@ class Problem:
             where += f" · line {self.line}"
         return f"{where} — {self.message}"
 
+
+_COLORS = {**DIAGNOSTIC_COLORS, "advice": QColor("#3b82f6")}
 
 #: the tallest the open list grows before it scrolls, in pixels
 LIST_MAX_HEIGHT = 200
@@ -95,8 +99,8 @@ class ProblemsBar(QWidget):
         self._list.clear()
         for problem in self._problems:
             item = QListWidgetItem(problem.label())
-            item.setIcon(dot_icon(DIAGNOSTIC_COLORS.get(
-                problem.severity, DIAGNOSTIC_COLORS["error"])))
+            item.setIcon(dot_icon(_COLORS.get(problem.severity,
+                                              _COLORS["error"])))
             item.setToolTip(problem.label()
                             + ("\nClick to go to it." if problem.line else ""))
             self._list.addItem(item)
@@ -104,9 +108,8 @@ class ProblemsBar(QWidget):
             self._list.hide()
             self.hide()
             return
-        worst = "error" if any(p.severity == "error"
-                               for p in self._problems) else "warning"
-        self._row.setIcon(dot_icon(DIAGNOSTIC_COLORS[worst]))
+        worst = self._problems[0].severity
+        self._row.setIcon(dot_icon(_COLORS.get(worst, _COLORS["error"])))
         self.show()
         self._fit_list()
         self._update_row()
@@ -135,14 +138,13 @@ class ProblemsBar(QWidget):
     # ---------------------------------------------------------- the row
 
     def _summary(self) -> str:
-        count = len(self._problems)
-        errors = sum(p.severity == "error" for p in self._problems)
-        warnings = count - errors
+        said = [p.severity for p in self._problems]
         parts = []
-        if errors:
-            parts.append(f"{errors} error{'s' if errors != 1 else ''}")
-        if warnings:
-            parts.append(f"{warnings} warning{'s' if warnings != 1 else ''}")
+        for severity, word in (("error", "error"), ("warning", "warning"),
+                               ("advice", "suggestion")):
+            count = said.count(severity)
+            if count:
+                parts.append(f"{count} {word}{'s' if count != 1 else ''}")
         return ", ".join(parts)
 
     def _update_row(self) -> None:

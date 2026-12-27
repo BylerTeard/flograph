@@ -29,8 +29,10 @@ from PySide6.QtWidgets import QAbstractScrollArea
 
 from flograph.core.page_setup import PageSetup, today
 
-from .export import (body_rect, paint_body, paint_context, paint_cover,
-                     paint_furniture, printable_points, sheet_points)
+from . import settle
+from .export import (READ_PROPERTY, body_pages, body_rect, paint_body,
+                     paint_context, paint_cover, paint_furniture,
+                     paint_line_below, printable_points, sheet_points)
 
 #: Space around and between the sheets, in device pixels — not points, so
 #: the gap stays the same however far the paper is zoomed.
@@ -63,7 +65,8 @@ def paginate(document: QTextDocument, setup: PageSetup) -> int:
     takes. Safe on any thread that owns the document."""
     body = body_rect(printable_points(setup), setup)
     document.setPageSize(QSizeF(body.width(), body.height()))
-    return max(1, document.pageCount())
+    settle.mend(document)
+    return body_pages(document, setup)
 
 
 def paginate_in_background(document: QTextDocument,
@@ -87,17 +90,21 @@ def paginate_in_background(document: QTextDocument,
     body = body_rect(printable_points(setup), setup)
     size = QSizeF(body.width(), body.height())
     document.setPageSize(size)
-    sink = QBuffer()
-    sink.open(QIODevice.WriteOnly)
-    writer = QPdfWriter(sink)
-    writer.setResolution(72)
-    writer.setPageSize(QPageSize(size, QPageSize.Point))
-    writer.setPageMargins(QMarginsF(0, 0, 0, 0))
-    first = QPageRanges()
-    first.addPage(1)
-    writer.setPageRanges(first)
-    document.print_(writer)
-    return max(1, document.pageCount())
+
+    def lay_out() -> None:
+        sink = QBuffer()
+        sink.open(QIODevice.WriteOnly)
+        writer = QPdfWriter(sink)
+        writer.setResolution(72)
+        writer.setPageSize(QPageSize(size, QPageSize.Point))
+        writer.setPageMargins(QMarginsF(0, 0, 0, 0))
+        first = QPageRanges()
+        first.addPage(1)
+        writer.setPageRanges(first)
+        document.print_(writer)
+
+    settle.mend(document, lay_out)
+    return body_pages(document, setup)
 
 
 def link_tooltip(href: str) -> str:
@@ -134,6 +141,7 @@ class PagedPreview(QAbstractScrollArea):
         self._setup = PageSetup()
         self._title = ""
         self._date = today()
+        self._read = ""
         self._pages = 1
         self._scale = 1.0
         #: a zoom the user set with Ctrl+wheel, or None for fit-to-width.
@@ -169,6 +177,8 @@ class PagedPreview(QAbstractScrollArea):
         self._setup = setup or PageSetup()
         self._title = title
         self._date = today()
+        self._read = (document.property(READ_PROPERTY) or ""
+                      if document is not None else "")
         if document is not None:
             self._pages = (pages if pages is not None
                            else paginate(document, self._setup))
@@ -408,7 +418,7 @@ class PagedPreview(QAbstractScrollArea):
                                        self._sheet_size().height()))
             if cover and index == 0:
                 paint_cover(painter, printable, self._setup, self._title,
-                            self._date)
+                            self._date, self._read)
             else:
                 page = index - cover
                 # the damage, in this sheet's own coordinates
@@ -418,11 +428,15 @@ class PagedPreview(QAbstractScrollArea):
                                dirty.width() / self._scale,
                                dirty.height() / self._scale)
                 paint_body(painter, layout, context, body, page, dirty)
+                if (page == self._pages - 1
+                        and self._document.pageCount() > self._pages):
+                    paint_line_below(painter, self._document, context,
+                                     printable)
                 if page or self._setup.bands_on_first_page:
                     paint_furniture(
                         painter, printable, self._setup,
                         self._setup.first_page_number + page, self._pages,
-                        self._title, self._date)
+                        self._title, self._date, self._read)
             painter.restore()
 
     def wheelEvent(self, event) -> None:

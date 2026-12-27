@@ -625,6 +625,11 @@ class ConditionalFormatDelegate(QStyledItemDelegate):
         bar = index.data(BAR_ROLE)
         decor = index.data(DECOR_ROLE)
         if bar is None and decor is None:
+            if option.rect.height() < 2 * option.fontMetrics.lineSpacing():
+                # Room for one line: wrapped, a path would be cut short at
+                # its first slash, to "C:…", with most of the cell empty.
+                option = QStyleOptionViewItem(option)
+                option.features &= ~QStyleOptionViewItem.WrapText
             super().paint(painter, option, index)
             return
 

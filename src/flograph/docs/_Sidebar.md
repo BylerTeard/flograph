@@ -21,4 +21,5 @@
   - [[Input Controls]]
   - [[Conditional Formatting]]
   - [[Chart Rules]]
+  - [[Scheduled Flows]]
   - [[Running Headless]]

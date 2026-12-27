@@ -1,10 +1,12 @@
 """Bundled example workflows: File > Open Example loads and runs cleanly."""
 import importlib.resources
 import re
+import sys
 
 from pathlib import Path
 
 import pytest
+from PySide6.QtGui import QFontDatabase
 
 from flograph.core import NodeRegistry, NodeStatus
 from flograph.ui.mainwindow import MainWindow
@@ -86,11 +88,13 @@ class TestBundledExamples:
             "43_draft_emails.flograph",
             "44_run_flow_child.flograph",
             "45_run_flow_parent.flograph",
+            "46_report_for_one_customer.flograph",
+            "47_report_for_every_customer.flograph",
         ]
 
     def test_examples_menu_lists_them_all(self, window):
         assert window._examples_menu.isEnabled()
-        assert len(window._examples_menu.actions()) == 45
+        assert len(window._examples_menu.actions()) == 47
 
     @pytest.mark.parametrize("name", [
         "01_load_filter_visualize.flograph",
@@ -185,6 +189,40 @@ class TestBundledExamples:
 
         assert wait_run(qtbot, window.engine)
         assert window.engine.cache.outputs_for(node.id)["value"] == 42
+
+    def test_a_report_for_one_customer_and_then_for_each(
+            self, qtbot, window, tmp_path, monkeypatch):
+        """Both save into the user's own folder, which is another one here."""
+        if not QFontDatabase.families():
+            pytest.skip("no fonts here to write a report with")
+        for name in ("HOME", "USERPROFILE"):
+            monkeypatch.setenv(name, str(tmp_path))
+        window._open_example(
+            template_path("46_report_for_one_customer.flograph"))
+        assert wait_run(qtbot, window.engine)
+        saved = tmp_path / "Statements"
+        assert [f.name for f in saved.iterdir()] == ["Acme Ltd.pdf"]
+
+        window._open_example(
+            template_path("47_report_for_every_customer.flograph"))
+        node = next(n for n in window.graph.nodes.values()
+                    if n.type_id == "flograph.scripting.run_flow")
+        assert not wait_run(qtbot, window.engine)
+        assert node.status_message == "choose a .flograph project"
+
+        window.graph.set_param(node.id, "project", str(
+            template_path("46_report_for_one_customer.flograph")))
+        assert wait_run(qtbot, window.engine, timeout=120000)
+        made = window.engine.cache.outputs_for(node.id)["value"]
+        assert list(made["status"]) == ["done"] * 4
+        assert [Path(name) for name in made["report"]] == [
+            saved / "Acme Ltd.pdf", saved / "Fjord A-S.pdf",
+            saved / "St. Mary.pdf", saved / (
+                "Beta- West.pdf" if sys.platform == "win32"
+                else "Beta: West.pdf")]
+        assert all(f.read_bytes().startswith(b"%PDF")
+                   for f in saved.iterdir())
+        assert not any(n.lost for n in window.graph.nodes.values())
 
     def test_web_library_visuals_loads_and_is_wired(self, qtbot, window):
         """Template 24 can't be *run* here — its visuals need a downloaded

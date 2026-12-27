@@ -1,0 +1,99 @@
+{
+  "flograph_version": "0.1.32",
+  "schema": 1,
+  "graph": {
+    "nodes": [
+      {
+        "id": "t47_note",
+        "type": "flograph.util.note",
+        "pos": [
+          0,
+          -320
+        ],
+        "params": {
+          "width": 760,
+          "height": 240,
+          "text": "# One statement for each customer\n\n1. Open the example *Report For One Customer* and save it as your own flow.\n2. Come back to this flow. In **A statement for each**, browse to that file under **Project**.\n3. Press **F5**. One PDF for each row of **Customers** is saved in the folder Statements in your user folder. What a file name can't hold becomes a dash: *Fjord A/S* is saved as `Fjord A-S.pdf`.\n\nThe column `customer` sets the variable of the same name in the other flow. For a column with another heading, write a line in **Variables**, such as `customer = {Customer Name}`. The column `contact` is only carried along.\n\n**What was saved** has your rows again, with the file each one got, whether it went well, and why not if it didn't."
+        },
+        "code": null,
+        "label": null,
+        "z": 0
+      },
+      {
+        "id": "t47_customers",
+        "type": "flograph.io.table",
+        "pos": [
+          0,
+          0
+        ],
+        "params": {
+          "width": 380,
+          "height": 340,
+          "data": "{\"version\": 2, \"columns\": [{\"name\": \"customer\", \"type\": \"text\"}, {\"name\": \"contact\", \"type\": \"text\"}], \"rows\": [[\"Acme Ltd\", \"ann@example.com\"], [\"Fjord A/S\", \"bo@example.com\"], [\"St. Mary\", \"cleo@example.com\"], [\"Beta: West\", \"dev@example.com\"]]}"
+        },
+        "code": null,
+        "label": "Customers",
+        "z": 1
+      },
+      {
+        "id": "t47_each",
+        "type": "flograph.scripting.run_flow",
+        "pos": [
+          620,
+          140
+        ],
+        "params": {
+          "project": ""
+        },
+        "code": null,
+        "label": "A statement for each",
+        "z": 2
+      },
+      {
+        "id": "t47_saved",
+        "type": "flograph.viz.show_table",
+        "pos": [
+          920,
+          0
+        ],
+        "params": {
+          "width": 860,
+          "height": 340,
+          "format_rules": "report width 400"
+        },
+        "code": null,
+        "label": "What was saved",
+        "z": 3
+      }
+    ],
+    "connections": [
+      {
+        "id": "t47_c1",
+        "src": [
+          "t47_customers",
+          "table"
+        ],
+        "dst": [
+          "t47_each",
+          "table"
+        ]
+      },
+      {
+        "id": "t47_c2",
+        "src": [
+          "t47_each",
+          "value"
+        ],
+        "dst": [
+          "t47_saved",
+          "table"
+        ]
+      }
+    ],
+    "frames": [],
+    "shapes": [],
+    "pages": [],
+    "env_path": "",
+    "date_order": "day"
+  }
+}
