@@ -62,7 +62,10 @@ through one node: pick the **Format** (or leave it *auto*) and the **Engine**
 (*polars* parses in Rust and releases the GIL, so several readers genuinely
 run at once). The single-format Read nodes are still there, as are Write
 CSV/Excel/Parquet/JSON/SQLite and **Write Text**, and **Save Report** writes
-a report page to HTML or PDF whenever the flow runs. **Write Icon** turns any
+a report page to HTML or PDF whenever the flow runs. **Write Parquet** with
+**Partition by** filled in makes a folder for each value, such as each month;
+a run replaces the folders for the values in its table and leaves the others
+as they are. **Write Icon** turns any
 picture into a Windows .ico with every size from 16 to 256 pixels. **Read … (Folder)** reads a
 directory as one stacked table; **Watch Folder** hands on only the files
 that arrived since its last run, and can wait for one to turn up (a file

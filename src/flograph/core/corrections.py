@@ -176,6 +176,13 @@ CORRECTIONS: tuple[Correction, ...] = (
     Correction("flograph.io.write_parquet", "1.1", "0.1.32",
                "Where several branches wrote one file at the same time, it"
                " could come out broken."),
+    Correction("flograph.io.write_parquet", "1.2", "0.1.32",
+               "With Partition by filled in, every run added its rows again, "
+               "or hid those of earlier runs if fastparquet wrote them: the "
+               "next run replaces the folders for the values in its table, so "
+               "compare the total of any others with your source, and copy "
+               "the folder first if you counted on rows being added, such as "
+               "a few each day under one month."),
     Correction("flograph.io.write_excel_sheets", "1.1", "0.1.32",
                "Where several branches wrote one workbook at the same "
                "time, it could come out broken."),

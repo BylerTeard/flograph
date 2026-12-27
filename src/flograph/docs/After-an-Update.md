@@ -156,6 +156,14 @@ so let the check finish before the first Run. If the check says the rows did
 change, empty the file or table before that Run. Or **Deactivate** the step for
 it, and activate it again when there are new rows to add.
 
+**Write Parquet with Partition by filled in replaces now, and no longer adds.**
+A run replaces the folders for the values in its table, with all that is in
+them. That puts right a folder in which each run had added the same rows again.
+But if you counted on it, and wrote a few new rows each day under the same
+month, the first Run takes the earlier rows of that month away. Copy the folder
+before that, and partition by day as well, into a new folder. After a run that
+left a folder with fewer rows than it had, the step says so.
+
 ## Many flows at once
 
 ```bash

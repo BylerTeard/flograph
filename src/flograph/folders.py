@@ -33,6 +33,10 @@ GIL_BOUND_ENGINES = frozenset({"openpyxl", "fastparquet", "python"})
 # here, not its CPUs. Someone who knows their data can raise it.
 MAX_AUTO_PARALLEL = 4
 
+# Where Write Parquet keeps its new files until they are complete, and those
+# they replace. Whoever reads them as well counts rows twice.
+HALF_DONE = re.compile(r"_flograph-[0-9a-f]{6}")
+
 
 def patterns(raw: str | None) -> list[str]:
     """Comma-separated globs -> list, ignoring blanks."""
@@ -108,6 +112,7 @@ def _walk(folder: str, recursive: bool, skip_prefixes: tuple[str, ...],
         dirnames[:] = sorted(
             name for name in dirnames
             if not name.startswith(skip_prefixes)
+            and not HALF_DONE.fullmatch(name)
             and not (drop_dirs and _dir_matches(
                 name if rel == "." else f"{rel}/{name}", name, drop_dirs)))
         yield rel, filenames

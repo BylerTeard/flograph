@@ -11,12 +11,21 @@ flograph must be restarted before the node can use it.
 
 Partition columns turn the output into a directory tree with one folder
 level per column value (hive-style, e.g. `region=north/`), which the
-Read Parquet node's row filters can then skip entirely.
+Read Parquet node's row filters can then skip entirely. Each run replaces
+the folders for the values in its table, with all that is in them, and leaves
+the others as they are: writing March again does not add March twice and does
+not touch February. Two steps that write the same values into one folder
+replace each other's rows too: stack their tables first. To partition by other
+columns, choose a new folder.
+
+Until all its new files are written, a run leaves the old ones alone. At an
+address such as s3:// that can't be done: a run that fails there may leave
+rows out until the next one, and only pyarrow replaces folders there.
 """
 NODE = {
     "label": "Write Parquet",
     "category": "IO",
-    "version": "1.1",
+    "version": "1.2",
     "inputs": [("table", "dataframe")],
     "outputs": [("table", "dataframe")],
 }
@@ -34,6 +43,9 @@ PARAMS = [
 
 
 def run(ctx, table):
+    import importlib.util
+
+    from flograph import parquet_folders
     from flograph.core.turns import alone_with
     from flograph.packages import parquet_problem
 
@@ -59,10 +71,17 @@ def run(ctx, table):
         kwargs["partition_cols"] = partition_cols
     if p.get("engine", "auto") != "auto":
         kwargs["engine"] = p["engine"]
+    elif partition_cols:
+        kwargs["engine"] = ("pyarrow" if importlib.util.find_spec("pyarrow")
+                            else "fastparquet")
 
     with alone_with(path, ctx):
-        table.to_parquet(path, **kwargs)
-    ctx.log(f"wrote {len(table)} rows to {path}"
+        if partition_cols:
+            rows, folders = parquet_folders.write(ctx, table, path, kwargs)
+        else:
+            table.to_parquet(path, **kwargs)
+            rows, folders = len(table), ""
+    ctx.log(f"wrote {rows} rows to {path}"
             + (f" partitioned by {', '.join(partition_cols)}"
-               if partition_cols else ""))
+               if partition_cols else "") + folders)
     return table
