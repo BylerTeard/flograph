@@ -160,7 +160,7 @@ from typing import Any, Iterable, Optional
 NODE = {
     "label": "Show Plotly",
     "category": "Viz",
-    "version": "2.7",
+    "version": "2.8",
     "card": "webview",
     # Lets the chart's own page write this node's "selected" param when a
     # point is clicked — see "On click" below and flograph.core.bridge.
@@ -2436,7 +2436,7 @@ def _settings_alone(params, layers, rules: str):
     return fig
 
 
-def _resolve_log(values, layers, rules: str) -> None:
+def _resolve_log(values, layers, rules: str) -> dict[str, bool]:
     """Let Plotly Express see the final scale before it sets the bounds.
 
     A log range is stored in powers of ten, a linear one in amounts.
@@ -2445,17 +2445,47 @@ def _resolve_log(values, layers, rules: str) -> None:
     if not (rules or values.get("chart_rules") or values.get("layout_json")
             or any("log_x" in layer or "log_y" in layer
                    or "layout_json" in layer for layer in layers)):
-        return
+        return {}
     if not (values.get("shared_scale") or any(
             _as_bound(values.get(name)) is not None for name in _RANGES)):
-        return
-    layout = _settings_alone(values, layers, rules).layout
+        return {}
+    # The chart's Min and Max are the bounds to convert. Only a range
+    # supplied by the style, layout or rules should replace them.
+    params = {key: value for key, value in values.items() if key not in _RANGES}
+    settings = _settings_alone(params, layers, rules)
     accepted = _KIND_ARGS.get(values.get("kind", "line"), ())
-    for axis in "xy":
+    facets = {}
+    for axis, select in (("x", settings.select_xaxes),
+                         ("y", settings.select_yaxes)):
         name = f"log_{axis}"
-        scale = layout[f"{axis}axis"].type
-        if name in accepted and scale is not None:
+        if name not in accepted:
+            continue
+        scale = settings.layout[f"{axis}axis"].type
+        if scale is not None:
             values[name] = scale == "log"
+        # Express takes one scale per direction. A facet with its own type
+        # needs the same bounds in different units. Leave a right axis alone.
+        if values.get("facet_col") or values.get("facet_row"):
+            other = "linear" if values.get(name) else "log"
+            for facet in select(selector={"type": other}):
+                if not facet.overlaying and facet.range is None:
+                    facets[facet.plotly_name] = other == "log"
+    return facets
+
+
+def _facet_ranges(fig, facets, ranges) -> None:
+    """Pin a facet on its own scale before explicit style and rule ranges win."""
+    import math
+
+    for key, log in facets.items():
+        arg = f"range_{key[0]}"
+        if key not in fig.layout or arg not in ranges:
+            continue
+        bounds = ranges[arg]
+        if log and bounds is not None:
+            _log_range(bounds, arg, {_RANGE_LOG[arg]: True})
+            bounds = [math.log10(end) for end in bounds]
+        fig.layout[key].range = bounds
 
 
 def _keep_names(fig, table, kwargs: dict) -> None:
@@ -2830,7 +2860,7 @@ def run(ctx, table, compare=None, style=None):
     # `read` is the table as the chart reads it: same rows, headings as text,
     # amounts as numbers. The `table` output stays as it came in.
     values, read = _named(ctx, table, kind)
-    _resolve_log(values, style_layers, style_rules)
+    facets = _resolve_log(values, style_layers, style_rules)
     kwargs, ignored, totals = {}, [], None
     if len(table):
         kwargs, ignored = _build(values, read, px, ctx=ctx)
@@ -2859,6 +2889,7 @@ def run(ctx, table, compare=None, style=None):
             f"package — add it via Tools > Manage Packages, or set "
             f"Trendline back to none ({exc})") from None
     _keep_names(fig, drawn, kwargs)
+    _facet_ranges(fig, facets, kwargs)
     layout = _layout_updates(ctx.params, kind)
     if layout:
         fig.update_layout(**layout)
